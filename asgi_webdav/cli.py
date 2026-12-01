@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import dataclass
 from logging import getLogger
-from typing import Any
+from typing import Annotated
 
 import click
+from dataclass_click import dataclass_click, option
 
 from asgi_webdav.constants import AppEntryParameters, DevMode
 from asgi_webdav.server import convert_aep_to_uvicorn_kwargs
@@ -12,101 +14,141 @@ from asgi_webdav.server import convert_aep_to_uvicorn_kwargs
 logger = getLogger(__name__)
 
 
-def convert_click_kwargs_to_aep(kwargs: dict[str, Any]) -> AppEntryParameters:
-    if kwargs.get("dev"):
+@dataclass
+class CliArgs:
+    """Group-level arguments."""
+
+    version: Annotated[
+        bool,
+        option(
+            "-V",
+            "--version",
+            is_flag=True,
+            default=False,
+            help="Print version info and exit.",
+        ),
+    ] = False
+
+
+@dataclass
+class ServeArgs:
+    """serve command arguments."""
+
+    host: Annotated[
+        str,
+        option(
+            "-H",
+            "--host",
+            default="127.0.0.1",
+            show_default=True,
+            help="Bind socket to this host.",
+        ),
+    ] = "127.0.0.1"
+    port: Annotated[
+        int,
+        option(
+            "-P",
+            "--port",
+            default=8000,
+            show_default=True,
+            help="Bind socket to this port.",
+        ),
+    ] = 8000
+    config_file: Annotated[
+        str | None,
+        option(
+            "-c",
+            "--config",
+            help="Load configuration from file, support .toml/.json.",
+        ),
+    ] = None
+    admin_user: Annotated[
+        tuple[str, str] | None,
+        option(
+            "-u",
+            "--user",
+            type=(str, str),
+            help="Administrator username/password.",
+        ),
+    ] = None
+    root_path: Annotated[
+        str | None,
+        option(
+            "-r",
+            "--root-path",
+            help="Mapping provider URI to path '/'.",
+        ),
+    ] = None
+    logging_display_datetime: Annotated[
+        bool,
+        option(
+            "--logging-display-datetime/--logging-no-display-datetime",
+            is_flag=True,
+            default=True,
+            help="Turn on datetime in logging",
+        ),
+    ] = True
+    logging_use_colors: Annotated[
+        bool,
+        option(
+            "--logging-use-colors/--logging-no-use-colors",
+            is_flag=True,
+            default=True,
+            help="Turn on color in logging",
+        ),
+    ] = True
+    dev: Annotated[
+        bool,
+        option(
+            "--dev",
+            is_flag=True,
+            default=False,
+            help="Enter Development(for coding) mode, DON'T use it in production!",
+        ),
+    ] = False
+    template_dir: Annotated[
+        str | None,
+        option(
+            "--template-dir",
+            help="Path to custom template directory. Falls back to built-in for missing files.",
+        ),
+    ] = None
+    template_failure_policy: Annotated[
+        str | None,
+        option(
+            "--template-failure-policy",
+            type=click.Choice(("fallback", "stop"), case_sensitive=False),
+            help="What to do when custom templates are invalid: use bundled templates, or stop.",
+        ),
+    ] = None
+
+
+def convert_serve_args_to_aep(args: ServeArgs) -> AppEntryParameters:
+    if args.dev:
         dev_mode = DevMode.DEV
     else:
         dev_mode = None
 
-    aep = AppEntryParameters(
-        bind_host=kwargs["host"],
-        bind_port=kwargs["port"],
-        config_file=kwargs["config"],
-        admin_user=kwargs["user"],
-        root_path=kwargs["root_path"],
+    return AppEntryParameters(
+        bind_host=args.host,
+        bind_port=args.port,
+        config_file=args.config_file,
+        admin_user=args.admin_user,
+        root_path=args.root_path,
         dev_mode=dev_mode,
-        template_dir=kwargs.get("template_dir"),
-        template_failure_policy=kwargs.get("template_failure_policy"),
-        logging_display_datetime=kwargs["logging_display_datetime"],
-        logging_use_colors=kwargs["logging_display_datetime"],
+        template_dir=args.template_dir,
+        template_failure_policy=args.template_failure_policy,
+        logging_display_datetime=args.logging_display_datetime,
+        logging_use_colors=args.logging_use_colors,
     )
 
-    return aep
 
-
-@click.command("runserver", help="Run ASGI WebDAV server")
-@click.option(
-    "-V",
-    "--version",
-    is_flag=True,
-    default=False,
-    help="Print version info and exit.",
-)
-@click.option(
-    "-H",
-    "--host",
-    default="127.0.0.1",
-    help="Bind socket to this host.  [default: 127.0.0.1]",
-)
-@click.option(
-    "-P", "--port", default=8000, help="Bind socket to this port.  [default: 8000]"
-)
-@click.option(
-    "-c",
-    "--config",
-    default=None,
-    help="Load configuration from file, support .toml/.json  [default: None]",
-)
-@click.option(
-    "-u",
-    "--user",
-    type=(str, str),
-    default=None,
-    help="Administrator username/password. [default: username password]",
-)
-# @click.option(
-#     "--anonymous",
-#     is_flag=True,
-#     default=False,
-#     help="anonymous support",
-# )
-@click.option(
-    "-r",
-    "--root-path",
-    default=None,
-    help="Mapping provider URI to path '/'. [default: None]",
-)
-@click.option(
-    "--logging-display-datetime/--logging-no-display-datetime",
-    is_flag=True,
-    default=True,
-    help="Turn on datetime in logging",
-)
-@click.option(
-    "--logging-use-colors/--logging-no-use-colors",
-    is_flag=True,
-    default=True,
-    help="Turn on color in logging",
-)
-@click.option(
-    "--dev",
-    is_flag=True,
-    default=False,
-    help="Enter Development(for coding) mode, DON'T use it in production!",
-)
-@click.option(
-    "--template-dir",
-    default=None,
-    help="Path to custom template directory. Falls back to built-in for missing files. [default: built-in]",
-)
-@click.option(
-    "--template-failure-policy",
-    type=click.Choice(["fallback", "stop"], case_sensitive=False),
-    default=None,
-    help="What to do when custom templates are invalid: use bundled templates, or stop. [default: fallback]",
-)
-def main(**kwargs: dict[str, Any]) -> None:
-    if kwargs["version"]:
+@click.group(invoke_without_command=True)
+@click.pass_context
+@dataclass_click(CliArgs, kw_name="args")
+def cli(ctx: click.Context, args: CliArgs) -> None:
+    """ASGI WebDAV server."""
+    if args.version:
         from asgi_webdav import __version__
 
         print(__version__)
@@ -114,17 +156,42 @@ def main(**kwargs: dict[str, Any]) -> None:
         # (PyInstaller) environments
         sys.exit(0)
 
+    if ctx.invoked_subcommand is None:
+        click.echo(ctx.get_help())
+
+
+@cli.command("serve")
+@dataclass_click(ServeArgs, kw_name="args")
+def serve(args: ServeArgs) -> None:
+    """Run the WebDAV server."""
     try:
         import uvicorn
     except ImportError:
         print(
             "Please install ASGI web server implementation first.\n"
-            "  eg: pip install -U ASGIWebDAV[standalone]"
+            "  eg: pip install -U ASGIWebDAV[standalone]",
+            file=sys.stderr,
         )
         sys.exit(1)
 
-    aep = convert_click_kwargs_to_aep(kwargs)
-    kwargs = convert_aep_to_uvicorn_kwargs(aep)
-    logger.debug(f"uvicorn's kwargs:{kwargs}")
+    aep = convert_serve_args_to_aep(args)
+    uvicorn_kwargs = convert_aep_to_uvicorn_kwargs(aep)
+    logger.debug(f"uvicorn's kwargs:{uvicorn_kwargs}")
 
-    return uvicorn.run(**kwargs)  # type: ignore
+    uvicorn.run(**uvicorn_kwargs)
+
+
+@cli.command("version")
+def version() -> None:
+    """Print the version info."""
+    from asgi_webdav import __version__
+
+    print(__version__)
+
+
+def main() -> None:
+    try:
+        cli()
+    except (RuntimeError, OSError) as exc:
+        print(f"[fail] {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc

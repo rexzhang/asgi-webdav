@@ -43,13 +43,13 @@ pip install -U ASGIWebDAV[full]
 === "Quick start"
 
     ```shell
-    asgi-webdav --root-path .
+    asgi-webdav serve --root-path .
     ```
 
 === "Run it with config file"
 
     ```shell
-    asgi-webdav --config /your/webdav.json
+    asgi-webdav serve --config /your/webdav.json
     ```
 
 ### Output example
@@ -79,13 +79,13 @@ pip install -U -r requirements.txt
 === "Quick start"
 
     ```shell
-    python -m asgi_webdav --root-path .
+    python -m asgi_webdav serve --root-path .
     ```
 
 === "Run it with config file"
 
     ```shell
-    python -m asgi_webdav --config /your/webdav.json
+    python -m asgi_webdav serve --config /your/webdav.json
     ```
 
 ## Standalone Application
@@ -113,7 +113,7 @@ For other platforms or versions, please visit [GitHub Release](https://github.co
 === "macOS"
 
     ```text
-    ./asgi-webdav -r .
+    ./asgi-webdav serve -r .
     2022-03-22 16:19:45,259 INFO: [asgi_webdav.server] ASGI WebDAV Server(v0.9.1) starting...
     2022-03-22 16:19:45,259 INFO: [asgi_webdav.auth] Register User: username, allow:[''], deny:[]
     2022-03-22 16:19:45,260 INFO: [asgi_webdav.web_dav] Mapping Prefix: / => file://.
@@ -123,7 +123,7 @@ For other platforms or versions, please visit [GitHub Release](https://github.co
 === "macOS with config file"
 
     ```text
-    ./asgi-webdav --config /tmp/webdav.json
+    ./asgi-webdav serve --config /tmp/webdav.json
     INFO: [asgi_webdav.config] Load config value from config file:/tmp/webdav.json
     2022-03-22 16:16:58,853 INFO: [asgi_webdav.server] ASGI WebDAV Server(v0.9.1) starting...
     2022-03-22 16:16:58,853 INFO: [asgi_webdav.auth] Register User: rex-hashlib, allow:['^/$'], deny:[]
@@ -137,5 +137,5 @@ For other platforms or versions, please visit [GitHub Release](https://github.co
 === "Windows"
 
     ```text
-    asgi_webdav --config c:/your/webdav.json
+    asgi_webdav serve --config c:/your/webdav.json
     ```

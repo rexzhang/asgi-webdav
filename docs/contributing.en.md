@@ -58,7 +58,7 @@ pip install -U -r requirements.txt
 ### Run Dev Server
 
 ```shell
-python -m asgi_webdav --dev
+python -m asgi_webdav serve --dev
 ```
 
 ### Check commit by [pre-commit](https://pre-commit.com/)

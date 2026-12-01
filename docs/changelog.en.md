@@ -2,6 +2,10 @@
 
 ## Next
 
+- Breaking change:
+    - feat(cli)!: the bare asgi-webdav [OPTIONS] form is removed
+        - start the server via asgi-webdav serve [OPTIONS]; add serve to scripts and container CMDs
+        - options and short flags are unchanged; dataclass-click joins the runtime dependencies
 - Template system:
     - feat: whole-server template system — configurable Jinja2 HTML templates for the directory browser, 401 error page, and admin pages
     - feat: `template_dir` config (env `WEBDAV_TEMPLATE_DIR`, CLI `--template-dir`) overrides bundled templates per file, with custom-dir-first resolution and bundled fallback
@@ -12,11 +16,15 @@
     - contributed by [PIC](https://www.pic.es) [1](docs/acknowledgements.md#PIC)
 - Dependencies:
     - build(deps): upgrade bonsai from 1.5.x to 1.6.0
-    - Wheels now bundle OpenLDAP/SASL/Kerberos/OpenSSL (macOS 15+, cp315 included), fixing the import failure on Python 3.15
+        - Wheels now bundle OpenLDAP/SASL/Kerberos/OpenSSL (macOS 15+, cp315 included), fixing the import failure on Python 3.15
 - Development:
+    - feat(cli): add asgi-webdav version subcommand printing the bare version (same output as -V); planned to grow into an engineering diagnostics mode later
+    - fix(cli): `--logging-no-use-colors` takes effect when used alone (was mis-mapped to the datetime switch)
+    - fix(cli): the missing-uvicorn hint goes to stderr
     - build(deploy): replace fabric-based fabfile.py with asyncssh deploy.py
-    - Commands: build/push/send/deploy/pypi-build/pypi-publish/mkdocs under a chained dataclass-click CLI with a global --env switch; per-stage deployment semantics unchanged
-    - All private values (ssh targets, registry, image identity) move to deploy.toml (not committed); cp deploy.toml.example deploy.toml and fill real values once before deploying
+        - Commands: build/push/send/deploy/pypi-build/pypi-publish/mkdocs under a chained dataclass-click CLI with a global --env switch; per-stage deployment semantics unchanged
+        - All private values (ssh targets, registry, image identity) move to deploy.toml (not committed); cp deploy.toml.example deploy.toml and fill real values once before deploying
+        - the base-image pull degrades to a tolerated refresh — build proceeds from the local docker cache when Docker Hub is unreachable, and aborts only when no cached base image exists
 
 ## 2.3.0 - 20261104
 

@@ -41,5 +41,5 @@ wrong for this project:
 ## Run It
 
 ```shell
-./dist/asgi-webdav -r .
+./dist/asgi-webdav serve -r .
 ```

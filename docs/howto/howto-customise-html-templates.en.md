@@ -34,7 +34,7 @@ the bundled templates.
 Start the server with your custom directory:
 
 ```shell
-python -m asgi_webdav --template-dir ./my-templates
+python -m asgi_webdav serve --template-dir ./my-templates
 ```
 
 Or via config file (`webdav.toml`):
@@ -46,7 +46,7 @@ template_dir = "/path/to/my-templates"
 Or via environment variable:
 
 ```shell
-WEBDAV_TEMPLATE_DIR=/path/to/my-templates python -m asgi_webdav
+WEBDAV_TEMPLATE_DIR=/path/to/my-templates python -m asgi_webdav serve
 ```
 
 An empty or whitespace-only `template_dir` is treated as not set, so it never
@@ -66,7 +66,7 @@ what happens:
 - `stop`: log a critical message and exit with status 1.
 
 ```shell
-python -m asgi_webdav --template-dir ./my-templates --template-failure-policy stop
+python -m asgi_webdav serve --template-dir ./my-templates --template-failure-policy stop
 ```
 
 Any other `template_failure_policy` value is rejected at startup (exit status 1)
@@ -121,7 +121,7 @@ You only need to override the files you want to change. For example, to customis
 ```shell
 mkdir -p my-templates/error
 # create my-templates/error/401.html with your custom content
-python -m asgi_webdav --template-dir ./my-templates
+python -m asgi_webdav serve --template-dir ./my-templates
 ```
 
 All other templates (directory browser, admin pages) will use the bundled defaults.

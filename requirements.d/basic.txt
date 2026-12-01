@@ -14,6 +14,7 @@ chardet
 
 # CLI
 click
+dataclass-click
 
 # templates
 Jinja2

@@ -13,7 +13,7 @@ def main() -> None:
     from .cli import main as cli_main
 
     try:
-        sys.exit(cli_main())
+        cli_main()
 
     except KeyboardInterrupt:
         sys.exit(1)

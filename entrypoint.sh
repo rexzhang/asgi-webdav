@@ -13,7 +13,7 @@ chown -R $UID:$GID /data
 
 echo "server starting..."
 exec su-exec $UID:$GID \
-	python -m asgi_webdav \
+	python -m asgi_webdav serve \
 		--host "$WEBDAV_HOST" \
 		--port "$WEBDAV_PORT" \
 		--config "$WEBDAV_CONFIGFILE" \

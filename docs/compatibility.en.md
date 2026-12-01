@@ -36,7 +36,7 @@ litmus http://IPAddress:8000/provider/memory username-digest password
 - Version: 2.0.0
 
 ```shell
-python -m asgi_webdav -c examples/config/litmus.toml -H 0.0.0.0
+python -m asgi_webdav serve -c examples/config/litmus.toml -H 0.0.0.0
 ```
 
 ```text

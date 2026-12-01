@@ -328,9 +328,10 @@ def _recreate_container(cfg: DeployValue, conn: SshConnection | None) -> None:
 
 
 def cmd_build(cfg: DeployValue) -> None:
-    """Pull the base image and buildx-build the stage image locally."""
-    run_local(f"{_DOCKER_PULL} {BASE_IMAGE}")
-    print("pull docker base image finished.")
+    """Pull the base image when reachable, then buildx-build the stage image."""
+    # the pull is a refresh, not a precondition: a cached local base image is fine
+    run_local_warn(f"{_DOCKER_PULL} {BASE_IMAGE}")
+    run_local(f"docker image inspect {BASE_IMAGE} >/dev/null")
     run_local(
         f"{_DOCKER_BUILD} --build-arg IMAGE_VERSION={__version__}"
         f" -t {cfg.image_full_name} ."
