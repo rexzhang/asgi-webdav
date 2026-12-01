@@ -2134,7 +2134,7 @@
                   
 
 <h1 id="installation">Installation<a class="headerlink" href="#installation" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-10-17'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-10-17T08:01:41+00:00'>2026-10-17</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-01'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-01T11:22:25+00:00'>2026-12-01</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
 
 <h2 id="docker">Docker<a class="headerlink" href="#docker" title="Permanent link">&para;</a></h2>
 <h3 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h3>
@@ -2163,11 +2163,11 @@
 <div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="startup-server_1-quick-start" name="__tabbed_1" type="radio" /><input id="startup-server_1-run-it-with-config-file" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="startup-server_1-quick-start">Quick start</label><label for="startup-server_1-run-it-with-config-file">Run it with config file</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
-<div class="language-shell highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>asgi-webdav<span class="w"> </span>--root-path<span class="w"> </span>.
+<div class="language-shell highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>asgi-webdav<span class="w"> </span>serve<span class="w"> </span>--root-path<span class="w"> </span>.
 </span></code></pre></div>
 </div>
 <div class="tabbed-block">
-<div class="language-shell highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>asgi-webdav<span class="w"> </span>--config<span class="w"> </span>/your/webdav.json
+<div class="language-shell highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>asgi-webdav<span class="w"> </span>serve<span class="w"> </span>--config<span class="w"> </span>/your/webdav.json
 </span></code></pre></div>
 </div>
 </div>
@@ -2189,11 +2189,11 @@
 <div class="tabbed-set tabbed-alternate" data-tabs="2:2"><input checked="checked" id="startup-server_2-quick-start" name="__tabbed_2" type="radio" /><input id="startup-server_2-run-it-with-config-file" name="__tabbed_2" type="radio" /><div class="tabbed-labels"><label for="startup-server_2-quick-start">Quick start</label><label for="startup-server_2-run-it-with-config-file">Run it with config file</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
-<div class="language-shell highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>--root-path<span class="w"> </span>.
+<div class="language-shell highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>serve<span class="w"> </span>--root-path<span class="w"> </span>.
 </span></code></pre></div>
 </div>
 <div class="tabbed-block">
-<div class="language-shell highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>--config<span class="w"> </span>/your/webdav.json
+<div class="language-shell highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>serve<span class="w"> </span>--config<span class="w"> </span>/your/webdav.json
 </span></code></pre></div>
 </div>
 </div>
@@ -2219,7 +2219,7 @@
 <div class="tabbed-set tabbed-alternate" data-tabs="4:3"><input checked="checked" id="startup-server_3-macos" name="__tabbed_4" type="radio" /><input id="startup-server_3-macos-with-config-file" name="__tabbed_4" type="radio" /><input id="startup-server_3-windows" name="__tabbed_4" type="radio" /><div class="tabbed-labels"><label for="startup-server_3-macos">macOS</label><label for="startup-server_3-macos-with-config-file">macOS with config file</label><label for="startup-server_3-windows">Windows</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
-<div class="language-text highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>./asgi-webdav -r .
+<div class="language-text highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>./asgi-webdav serve -r .
 </span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>2022-03-22 16:19:45,259 INFO: [asgi_webdav.server] ASGI WebDAV Server(v0.9.1) starting...
 </span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>2022-03-22 16:19:45,259 INFO: [asgi_webdav.auth] Register User: username, allow:[''], deny:[]
 </span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>2022-03-22 16:19:45,260 INFO: [asgi_webdav.web_dav] Mapping Prefix: / =&gt; file://.
@@ -2227,7 +2227,7 @@
 </span></code></pre></div>
 </div>
 <div class="tabbed-block">
-<div class="language-text highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>./asgi-webdav --config /tmp/webdav.json
+<div class="language-text highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>./asgi-webdav serve --config /tmp/webdav.json
 </span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>INFO: [asgi_webdav.config] Load config value from config file:/tmp/webdav.json
 </span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>2022-03-22 16:16:58,853 INFO: [asgi_webdav.server] ASGI WebDAV Server(v0.9.1) starting...
 </span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>2022-03-22 16:16:58,853 INFO: [asgi_webdav.auth] Register User: rex-hashlib, allow:['^/$'], deny:[]
@@ -2239,7 +2239,7 @@
 </span></code></pre></div>
 </div>
 <div class="tabbed-block">
-<div class="language-text highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>asgi_webdav --config c:/your/webdav.json
+<div class="language-text highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>asgi_webdav serve --config c:/your/webdav.json
 </span></code></pre></div>
 </div>
 </div>

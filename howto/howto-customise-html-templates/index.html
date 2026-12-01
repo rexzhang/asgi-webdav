@@ -1898,7 +1898,7 @@
                   
 
 <h1 id="how-to-customise-html-templates">How to customise HTML templates<a class="headerlink" href="#how-to-customise-html-templates" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-11-13'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-11-13T13:08:12+00:00'>2026-11-13</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-11-13'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-11-13T13:08:12+00:00'>2026-11-13</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-11-13'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-11-13T13:08:12+00:00'>2026-11-13</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-01'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-01T11:22:25+00:00'>2026-12-01</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
 
 <h2 id="template-system">Template system<a class="headerlink" href="#template-system" title="Permanent link">&para;</a></h2>
 <p>Create a directory with your custom templates:</p>
@@ -1924,13 +1924,13 @@ partials. You can add a footer directly to a page or customize <code>base.html</
 shared footer across all pages. Missing custom files fall back independently to
 the bundled templates.</p>
 <p>Start the server with your custom directory:</p>
-<div class="language-shell highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>--template-dir<span class="w"> </span>./my-templates
+<div class="language-shell highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>serve<span class="w"> </span>--template-dir<span class="w"> </span>./my-templates
 </span></code></pre></div>
 <p>Or via config file (<code>webdav.toml</code>):</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">template_dir</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/path/to/my-templates"</span>
 </span></code></pre></div>
 <p>Or via environment variable:</p>
-<div class="language-shell highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nv">WEBDAV_TEMPLATE_DIR</span><span class="o">=</span>/path/to/my-templates<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav
+<div class="language-shell highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nv">WEBDAV_TEMPLATE_DIR</span><span class="o">=</span>/path/to/my-templates<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>serve
 </span></code></pre></div>
 <p>An empty or whitespace-only <code>template_dir</code> is treated as not set, so it never
 exposes the working directory through <code>/_/static/</code>.</p>
@@ -1946,7 +1946,7 @@ what happens:</p>
   whole custom tree, and serve the bundled templates only.</li>
 <li><code>stop</code>: log a critical message and exit with status 1.</li>
 </ul>
-<div class="language-shell highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>--template-dir<span class="w"> </span>./my-templates<span class="w"> </span>--template-failure-policy<span class="w"> </span>stop
+<div class="language-shell highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>serve<span class="w"> </span>--template-dir<span class="w"> </span>./my-templates<span class="w"> </span>--template-failure-policy<span class="w"> </span>stop
 </span></code></pre></div>
 <p>Any other <code>template_failure_policy</code> value is rejected at startup (exit status 1)
 instead of falling back, so a typo cannot disable <code>stop</code>.</p>
@@ -1983,7 +1983,7 @@ and bundled files.</p>
 <p>You only need to override the files you want to change. For example, to customise only the 401 page while keeping all other templates as bundled:</p>
 <div class="language-shell highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>mkdir<span class="w"> </span>-p<span class="w"> </span>my-templates/error
 </span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="c1"># create my-templates/error/401.html with your custom content</span>
-</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>--template-dir<span class="w"> </span>./my-templates
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>python<span class="w"> </span>-m<span class="w"> </span>asgi_webdav<span class="w"> </span>serve<span class="w"> </span>--template-dir<span class="w"> </span>./my-templates
 </span></code></pre></div>
 <p>All other templates (directory browser, admin pages) will use the bundled defaults.</p>
 <p>Because a custom tree may be partial, it can silently drift after a server
