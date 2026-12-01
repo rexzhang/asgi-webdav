@@ -1,11 +1,12 @@
 进行中:
-    ☐ fabfile 改用 py3.14+ t-string (fabfile.py:10)
+    ☐ 使用 deploy.py 替代 fabfile.py
+    ☐ 更新 bonsai 到 1.6.0
     ☐ 支持 noGIL
         - 路线图(plan): docker 镜像切 3.15t, 实验线 -ft tag 先行, 六闸门验证后转正
         - 触发条件(全部满足才进阶段 1)
             ☐ uvloop issue #720 (FT 下 call_soon_threadsafe) 关闭或修复
             ☐ astral python-build-standalone 提供 3.15.x(x>=1) musl freethreaded 构建
-            ☐ bonsai: PyPI 发布 cp3xxxt musllinux wheel 或上游官方声明支持 free-threaded
+            ☐ bonsai: PyPI 发布 cp3xxxt musllinux wheel 或上游官方声明支持 free-threaded @high
         - spike 结论(26-10-17, output/docker-spike/)
             ✔ PBS install_only 自带 python/python3 symlink, entrypoint 零改动
             ✔ uvloop/httptools/cffi/cryptography 有 cp315t musllinux wheel, bonsai/gssapi/krb5 源码编译通过
@@ -134,6 +135,9 @@
     ☐ D3 FT 腿回退复核(测量可信度)
         - 信号: v2.2.1 报告 FT 三腿(py315t/py315tjit/nojit)GET/HEAD -23%~-52% 而同场 GIL 腿 flat、代码零改动; FT 解释器固定 tarball 带缓存构建已排除漂移; 另 lima propfind 跨日波动 ±20%
         - 动作: 复跑 vm bench(~1-2h 无人值守), 用 FT/GIL 腿比值(非绝对值)与 v2.2.0 基线判定是否复现; 不复现按先例归档机器状态噪声, 复现开调查(VM venv uvloop/httptools 版本、VM 负载); 可随 D1/D2 验证同场执行
+    ☐ OPTIONS 管线短路已评估, 搁置(26-11-05)
+        - 方案: 权限检查保留(OPTIONS 响应即暴露路径已映射, 401/403 是存在性屏蔽), 跳过 update_distribute_info/parser_body/分发链尾 + provider 预建响应头模板; 预估省 1.5~4µs(app 侧约 26µs), host c16 +2~5%、lima c16 +5~15%
+        - 判定: 低于 compare ±10% improved 判定带(先例 get/put 专项 1.19~1.75x), OPTIONS 为挂载级低频方法且 perf workload 角色是管线开销探针/回归观察面, 收益不抵全流程成本; 有效杠杆为共享开销削减(认证缓存去锁, 随重构 auth.py 实施)
     ☐ 优化 GET 对超大文件读取性能的问题(通过Finder/IINA)
     ☐ rewrite MemoryProvider with mmap or other
     ✔ fs PUT temp+rename 在 macOS 的性能回退调查与修复 @done(26-11-03 03:30)
@@ -167,6 +171,7 @@
 待实现:
     ☐ 重构 auth.py
         - https://github.com/rexzhang/asgi-webdav/issues/100
+        - 性能优化点(随重构实施): 认证缓存去锁 —— DAVCacheMemory/DAVCacheExpiring 的 get/set/purge 去掉 asyncio.Lock(临界区内无 await、事件循环单线程天然串行、GIL 下 dict 操作原子), 所有认证请求每请求省 1~2µs
     ☐ DAVProvider._do_get_etag() 梳理
     ☐ 基于配置,检查依赖安装情况,以便在启动时告警
     ☐ WebHDFS provider 完善

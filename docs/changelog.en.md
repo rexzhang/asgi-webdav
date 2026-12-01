@@ -10,6 +10,9 @@
     - refactor: removed hardcoded HTML from `auth.py` and `web_page.py`, now uses templates
     - chore: removed stale `asgi_webdav/static/` packaging references
     - contributed by [PIC](https://www.pic.es) [1](docs/acknowledgements.md#PIC)
+- Dependencies:
+    - build(deps): upgrade bonsai from 1.5.x to 1.6.0
+    - Wheels now bundle OpenLDAP/SASL/Kerberos/OpenSSL (macOS 15+, cp315 included), fixing the import failure on Python 3.15
 
 ## 2.3.0 - 20261104
 
