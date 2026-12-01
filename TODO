@@ -1,6 +1,6 @@
 进行中:
     ☐ 使用 deploy.py 替代 fabfile.py
-    ☐ 更新 bonsai 到 1.6.0
+    ✔ 更新 bonsai 到 1.6.0 @done(26-12-01 12:43)
     ☐ 支持 noGIL
         - 路线图(plan): docker 镜像切 3.15t, 实验线 -ft tag 先行, 六闸门验证后转正
         - 触发条件(全部满足才进阶段 1)
