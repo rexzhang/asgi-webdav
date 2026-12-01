@@ -1,0 +1,30 @@
+# Deployment config template.
+# Copy to deploy.toml (not committed) and fill in real values:
+#   cp deploy.toml.example deploy.toml
+
+[registry]
+host = "registry.example.com"
+namespace = "example"
+image = "asgi-webdav"
+
+# local: rebuild the container on this machine, no SSH target needed
+[env.local]
+workpath = "/tmp"
+uid = 501
+gid = 20
+
+# dev/prd: remote deploy targets
+[env.dev]
+ssh_host = "dev.example.com"
+ssh_port = 22
+ssh_user = "user"
+workpath = "~/apps/asgi-webdav"
+# uid = 1000
+# gid = 1000
+# known_hosts = "ignore"    # disable host key validation (optional)
+
+[env.prd]
+ssh_host = "prd.example.com"
+ssh_port = 22
+ssh_user = "user"
+workpath = "~/apps/asgi-webdav"

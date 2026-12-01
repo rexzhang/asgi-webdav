@@ -67,7 +67,7 @@ profile = "black"
 
 [tool.mypy]
 python_version = "3.15"
-files = ["asgi_webdav/", "tools/", "tests/", "standalone.py"]
+files = ["asgi_webdav/", "tools/", "tests/", "standalone.py", "deploy.py"]
 
 strict = true
 strict_bytes = true

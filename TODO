@@ -1,12 +1,11 @@
 进行中:
-    ☐ 使用 deploy.py 替代 fabfile.py
-    ✔ 更新 bonsai 到 1.6.0 @done(26-12-01 12:43)
     ☐ 支持 noGIL
         - 路线图(plan): docker 镜像切 3.15t, 实验线 -ft tag 先行, 六闸门验证后转正
         - 触发条件(全部满足才进阶段 1)
             ☐ uvloop issue #720 (FT 下 call_soon_threadsafe) 关闭或修复
             ☐ astral python-build-standalone 提供 3.15.x(x>=1) musl freethreaded 构建
-            ☐ bonsai: PyPI 发布 cp3xxxt musllinux wheel 或上游官方声明支持 free-threaded @high
+            ☐ bonsai: PyPI 发布 cp3xxxt musllinux wheel 或上游官方声明支持 free-threaded
+                - 已经升级到 1.6.0, 官方已经提供 cp3xxxt musllinux wheel
         - spike 结论(26-10-17, output/docker-spike/)
             ✔ PBS install_only 自带 python/python3 symlink, entrypoint 零改动
             ✔ uvloop/httptools/cffi/cryptography 有 cp315t musllinux wheel, bonsai/gssapi/krb5 源码编译通过

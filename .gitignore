@@ -136,6 +136,7 @@ dmypy.json
 
 # ASGIWebDAV
 *.WebDAV
+deploy.toml
 tests/test_zone/**
 !tests/test_zone/**/
 !tests/test_zone/**/PREHOLDER

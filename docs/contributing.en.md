@@ -88,5 +88,5 @@ nano docs/howto/this-is-a-new-howto.en.md
 
 ```shell
 pip install -U -r requirements.d/mkdocs.txt
-fab mkdocs
+./deploy.py mkdocs
 ```

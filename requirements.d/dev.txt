@@ -10,4 +10,5 @@ pyinstaller
 -r test.txt
 -r mypy.txt
 pip
-fabric
+asyncssh
+dataclass-click
