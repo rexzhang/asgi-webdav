@@ -1,3 +1,5 @@
+-r deploy.txt
+
 pytest
 pytest-asyncio
 pytest-cov

@@ -13,6 +13,10 @@
 - Dependencies:
     - build(deps): upgrade bonsai from 1.5.x to 1.6.0
     - Wheels now bundle OpenLDAP/SASL/Kerberos/OpenSSL (macOS 15+, cp315 included), fixing the import failure on Python 3.15
+- Development:
+    - build(deploy): replace fabric-based fabfile.py with asyncssh deploy.py
+    - Commands: build/push/send/deploy/pypi-build/pypi-publish/mkdocs under a chained dataclass-click CLI with a global --env switch; per-stage deployment semantics unchanged
+    - All private values (ssh targets, registry, image identity) move to deploy.toml (not committed); cp deploy.toml.example deploy.toml and fill real values once before deploying
 
 ## 2.3.0 - 20261104
 

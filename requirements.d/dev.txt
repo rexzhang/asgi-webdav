@@ -10,5 +10,3 @@ pyinstaller
 -r test.txt
 -r mypy.txt
 pip
-asyncssh
-dataclass-click
