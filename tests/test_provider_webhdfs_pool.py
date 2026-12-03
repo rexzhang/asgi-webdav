@@ -126,8 +126,10 @@ async def _cancel_two_downloads(provider: WebHDFSProvider, request: DAVRequest) 
 
 
 def _pool_connections(provider: WebHDFSProvider) -> list[Any]:
-    # private attribute of httpx2, there is no public way to look at the pool
-    return list(provider.client._transport._pool.connections)
+    # private attributes of httpx2, there is no public way to look at the pool;
+    # the transport is typed as the abstract base class, which has no `_pool`
+    transport = cast(Any, provider.client._transport)
+    return list(transport._pool.connections)
 
 
 async def test_cancelled_downloads_leave_no_connection_in_pool(
