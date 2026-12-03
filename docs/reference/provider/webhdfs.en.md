@@ -4,15 +4,15 @@
 
 This provider integrates **WebHDFS** as a backend for the ASGI WebDAV server. It enables read/write access to an HDFS cluster over HTTP(S), using the [WebHDFS REST API](https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/WebHDFS.html).
 
-This implementation is **async**, based on `httpx`, and supports optional **Kerberos authentication** via `httpx-kerberos`. It supports user **impersonation** through the `doAs` query parameter when Kerberos is enabled.
+This implementation is **async**, based on `httpx2`, and supports optional **Kerberos authentication** via `httpx2-kerberos`. It supports user **impersonation** through the `doAs` query parameter when Kerberos is enabled.
 
 ---
 
 ## Features
 
 - Full support for WebHDFS API over HTTP
-- Async implementation using `httpx`
-- Optional Kerberos authentication via `httpx-kerberos`
+- Async implementation using `httpx2`
+- Optional Kerberos authentication via `httpx2-kerberos`
 - User impersonation (`doAs`)
 - Optional integration with LDAP
 
@@ -41,7 +41,7 @@ To use the WebHDFS provider, configure the `provider_mapping` in your main confi
 
 1. Unauthenticated WebHDFS will accept the user.name query parameter as-is. No verification is done.
 2. Kerberos (recommended)
-   If Kerberos is configured on the server and httpx-kerberos is installed:
+   If Kerberos is configured on the server and httpx2-kerberos is installed:
 
 - The WebDAV server authenticates as a Kerberos principal.
 - Impersonation is performed using the doAs query parameter in each request to WebHDFS.
@@ -55,7 +55,7 @@ Required Python packages:
 pip install ASGIWebDAV[webhdfs]
 
 # or
-pip install httpx httpx-kerberos
+pip install httpx2 httpx2-kerberos
 ```
 
 ## Key Components
@@ -63,7 +63,7 @@ pip install httpx httpx-kerberos
 - WebHDFSProvider: Implements abstract provider interface.
 - Redirect Handling: Handles 307 redirects issued by the NameNode.
 - Impersonation Logic: Injects doAs param when Kerberos is used.
-- Streaming Support: Uses `httpx`'s async streaming for large files.
+- Streaming Support: Uses `httpx2`'s async streaming for large files.
 
 ## LDAP Integration (Optional)
 
