@@ -30,7 +30,7 @@ def compat_pytest(interp: Interpreter) -> dict[str, Any]:
             "addopts=",
             "-q",
             # the bench venvs install core deps only; the webhdfs extra
-            # (httpx + httpx-kerberos) is out of compat scope
+            # (httpx2 + httpx2-kerberos) is out of compat scope
             "--ignore=tests/test_provider_webhdfs.py",
         ],
         timeout=PYTEST_TIMEOUT,

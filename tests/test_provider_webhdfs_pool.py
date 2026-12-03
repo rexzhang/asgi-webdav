@@ -1,11 +1,11 @@
 """WebHDFS provider: cancelling requests must not wedge the http connection pool.
 
-`WebHDFSProvider` shares one `httpx.AsyncClient` between all requests. When a
+`WebHDFSProvider` shares one `httpx2.AsyncClient` between all requests. When a
 client disconnects in the middle of a download, `DAVSenderAbc.send` cancels the
 task that is streaming the response with `asyncio.Task.cancel()`.
 
 If that happens while the stream is waiting for a connection of the pool,
-`httpcore` (the transport layer of `httpx`) can leave a connection in the pool
+`httpcore` (the transport layer of `httpx2`) can leave a connection in the pool
 that nobody is going to use: neither idle, closed nor expired. It occupies a
 slot forever. Once the pool has no free slots left every request fails with
 `PoolTimeout`, until the process is restarted
@@ -22,7 +22,7 @@ from collections.abc import AsyncIterator
 from typing import Any, cast
 from unittest.mock import MagicMock
 
-import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 
@@ -89,9 +89,9 @@ def _make_provider(uri: str, client: Any = None) -> WebHDFSProvider:
     # A pool with a single slot, so that a second request has to queue. Only
     # the kerberos authentication of the production client is left out, the
     # origins of these tests do not negotiate it.
-    provider.client = client or httpx.AsyncClient(
-        limits=httpx.Limits(max_connections=1),
-        timeout=httpx.Timeout(5.0, pool=1.0),
+    provider.client = client or httpx2.AsyncClient(
+        limits=httpx2.Limits(max_connections=1),
+        timeout=httpx2.Timeout(5.0, pool=1.0),
     )
     return provider
 
@@ -126,7 +126,7 @@ async def _cancel_two_downloads(provider: WebHDFSProvider, request: DAVRequest) 
 
 
 def _pool_connections(provider: WebHDFSProvider) -> list[Any]:
-    # private attribute of httpx, there is no public way to look at the pool
+    # private attribute of httpx2, there is no public way to look at the pool
     return list(provider.client._transport._pool.connections)
 
 
@@ -151,6 +151,6 @@ async def test_downloads_work_after_cancelled_downloads(
     await _cancel_two_downloads(stalled_provider, dav_request)
 
     # the same client must still be able to serve a healthy origin, instead of
-    # failing with `httpx.PoolTimeout` because the only slot is taken
+    # failing with `httpx2.PoolTimeout` because the only slot is taken
     assert await _download(healthy_provider, dav_request) == b"ok"
     await stalled_provider.client.aclose()

@@ -211,7 +211,7 @@ mkvenv() {
     # test deps mirror requirements.d/test.txt minus pytest-cov (stripped
     # on purpose: coverage's C extension may lack FT wheels)
     "$VENV/bin/pip" -q install -e ~/asgi-webdav uvicorn \\
-        pytest pytest-asyncio pytest-mock requests icecream httpx
+        pytest pytest-asyncio pytest-mock requests icecream httpx2
     # three-tier optional deps: wheel -> source build -> skip (asyncio fallback)
     "$VENV/bin/pip" -q install uvloop httptools \\
         || "$VENV/bin/pip" -q --no-binary :all: install uvloop httptools \\

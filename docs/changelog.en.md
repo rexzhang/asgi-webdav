@@ -6,6 +6,7 @@
     - feat(cli)!: the bare asgi-webdav [OPTIONS] form is removed
         - start the server via asgi-webdav serve [OPTIONS]; add serve to scripts and container CMDs
         - options and short flags are unchanged; dataclass-click joins the runtime dependencies
+    - fix(webhdfs)!: the WebHDFS provider now uses `httpx2` and `httpx2-kerberos` instead of `httpx` and `httpx-kerberos` (`pip install asgi-webdav[webhdfs]` installs them); `httpcore`, the transport layer of `httpx`, can leave its connection pool permanently full after a cancelled download (a client disconnecting), after which every request fails with `PoolTimeout` until the process is restarted, the `httpcore2` shipped with `httpx2` fixes it, thanks [SilviaSWR](https://github.com/SilviaSWR) [PIC 1](acknowledgements.md#pic)
 - Template system:
     - feat: whole-server template system — configurable Jinja2 HTML templates for the directory browser, 401 error page, and admin pages
     - feat: `template_dir` config (env `WEBDAV_TEMPLATE_DIR`, CLI `--template-dir`) overrides bundled templates per file, with custom-dir-first resolution and bundled fallback

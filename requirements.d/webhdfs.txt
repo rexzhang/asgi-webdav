@@ -1,2 +1,2 @@
-httpx
-httpx-kerberos
+httpx2
+httpx2-kerberos
