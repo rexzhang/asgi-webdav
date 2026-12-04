@@ -1,19 +1,18 @@
-# mypy: ignore-errors
-
 from __future__ import annotations
 
 import hashlib
 from collections.abc import AsyncIterator
 from logging import getLogger
-from typing import TypedDict, cast
+from typing import Any, TypedDict, cast
 from urllib.parse import quote, urlencode
 
 try:
     import httpx
     from httpx_kerberos import HTTPKerberosAuth  # type: ignore
+
+    _HTTPX_AVAILABLE = True
 except ImportError:
-    httpx = None
-    HTTPKerberosAuth = None
+    _HTTPX_AVAILABLE = False
 
 from asgiref.typing import HTTPDisconnectEvent, HTTPRequestEvent
 
@@ -52,8 +51,8 @@ class WebHDFSProvider(DAVProvider):
         home_dir=True,
     )
 
-    def __init__(self, *args, **kwargs):
-        if httpx is None or HTTPKerberosAuth is None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if not _HTTPX_AVAILABLE:
             raise DAVExceptionProviderInitFailed(
                 "httpx and httpx_kerberos are required for WebHDFSProvider, please check your installation"
             )
@@ -62,7 +61,7 @@ class WebHDFSProvider(DAVProvider):
         self.uri = self.uri.rstrip("/")
         self.client = httpx.AsyncClient(auth=HTTPKerberosAuth())
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return self.uri
 
     def _get_url_path(self, path: DAVPath, user_name: str | None) -> DAVPath:
@@ -80,7 +79,7 @@ class WebHDFSProvider(DAVProvider):
         url_path: DAVPath,
         infinity: bool,
         depth_limit: int = 99,
-    ):
+    ) -> None:
         # TODO: Add support for infinity depth
         if infinity:
             raise NotImplementedError
@@ -158,7 +157,7 @@ class WebHDFSProvider(DAVProvider):
                 last_modified=DAVTime.from_milliseconds(
                     float(file_status.get("modificationTime", 0.0))
                 ),
-                content_type=content_type,
+                content_type=content_type or "",
                 content_charset=charset,
                 content_length=file_status.get("length", 0),
                 content_encoding=content_encoding,
@@ -356,7 +355,9 @@ class WebHDFSProvider(DAVProvider):
                 yield previous_chunk, True
                 previous_chunk = chunk
 
-            yield previous_chunk, False
+            # NOTE: an empty body yields None here (pinned by
+            # test_dav_response_generator_empty); typing it would change behavior
+            yield previous_chunk, False  # type: ignore[misc]
 
     async def _do_head(
         self, request: DAVRequest
@@ -522,7 +523,7 @@ class WebHDFSProvider(DAVProvider):
             parent_exists = False
         if not parent_exists:
             return False, False, False
-        equal_paths: bool = (
+        equal_paths = bool(
             request.dist_dst_path and request.dist_dst_path == request.dist_src_path
         )
         try:
