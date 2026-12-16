@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gzip
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -291,3 +293,40 @@ def test_bench_cli_rejects_oha_before_side_effects(
     assert result.exit_code != 0
     assert isinstance(result.exception, ToolError)
     assert side_effects == []
+
+
+def test_stall_detection_reads_compressed_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "server-py315-stall.log.gz"
+    archive.write_bytes(gzip.compress(b"took 0.250 seconds\ntook 0.010 seconds\n"))
+
+    class FakeServer:
+        def __init__(
+            self,
+            interp: Any,
+            config_path: Path,
+            log_path: Path,
+            *,
+            env_extra: dict[str, str] | None = None,
+        ) -> None:
+            self.port = 1234
+
+        def wait_ready(self) -> bool:
+            return True
+
+        def stop(self) -> None:
+            pass
+
+    monkeypatch.setattr(bench_module, "ServerHandle", FakeServer)
+    monkeypatch.setattr(bench_module, "run_driver_load", lambda *a, **k: {})
+    ctx = BenchContext(_settings(), tmp_path, "driver", [])
+    bench_module.run_stall_detection(
+        ctx,
+        SimpleNamespace(label="py315"),  # type: ignore[arg-type]
+        duration=1.0,
+    )
+    data = json.loads((tmp_path / "stall-py315.json").read_text(encoding="utf-8"))
+    assert data["slow_callbacks"] == 2
+    assert data["worst_callback_s"] == 0.25
+    assert data["verdict"] == "blocking calls suspected"

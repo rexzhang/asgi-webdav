@@ -10,6 +10,7 @@ from pathlib import Path
 
 from tools.common.env import REPO_ROOT
 from tools.perf.interpreters import Interpreter
+from tools.perf.logs import compress_log, warn_on_failure
 from tools.perf.settings import scrub_child_env
 
 READY_TIMEOUT = 30.0
@@ -120,3 +121,4 @@ class ServerHandle:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait(timeout=10)
+        warn_on_failure(compress_log(self.log_path))

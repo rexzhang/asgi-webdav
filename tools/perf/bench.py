@@ -16,6 +16,7 @@ import click
 from tools.perf.config_gen import build_config_dict, config_to_toml, fs_uri_for
 from tools.perf.interpreters import Interpreter
 from tools.perf.loadgen import run_driver_load, run_oha_load
+from tools.perf.logs import iter_log_text
 from tools.perf.server import ServerHandle
 from tools.perf.settings import Settings
 from tools.perf.workloads import WORKLOAD_TABLE, Workload
@@ -254,27 +255,6 @@ def run_bench_for_interpreter(
                     time.sleep(ctx.settings.cooldown)
         finally:
             server.stop()
-            # base variant keeps per-request INFO logging ON PURPOSE (it is
-            # one of the measured hot spots); a full matrix then produces
-            # hundreds of MB of request lines. Keep the head (uvicorn banner,
-            # event-loop evidence) and the tail, drop the middle.
-            _truncate_server_log(server.log_path)
-
-
-def _truncate_server_log(
-    log_path: Path, keep_head: int = 30, keep_tail: int = 100
-) -> None:
-    if not log_path.exists() or log_path.stat().st_size < 200_000:
-        return
-    with log_path.open("rb") as f:
-        head = b"".join(f.readline() for _ in range(keep_head))
-        f.seek(0, 2)
-        size = f.tell()
-        f.seek(max(0, size - keep_tail * 80))
-        tail = f.read()[-keep_tail * 120 :]
-    log_path.write_bytes(
-        head + b"\n... [truncated after bench: request log lines] ...\n" + tail
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -324,11 +304,10 @@ def run_stall_detection(
         server.stop()
 
     slow_lines: list[float] = []
-    if log_path.exists():
-        for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            match = _STALL_RE.search(line)
-            if match:
-                slow_lines.append(float(match.group(1)))
+    for line in iter_log_text(log_path):
+        match = _STALL_RE.search(line)
+        if match:
+            slow_lines.append(float(match.group(1)))
     worst = max(slow_lines, default=0.0)
     out_path = ctx.run_dir / f"stall-{interp.label}.json"
     out_path.write_text(

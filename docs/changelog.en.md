@@ -14,6 +14,9 @@
         - zlib streaming with aggregated ASGI body writes; per-loop worker pools controlled by compression.worker_count (default 1, range 0..64), with sync fallback when lifespan state is unavailable
     - perf(tools): add compression benchmarks and null-safe comparison reports
         - stdlib driver records first-byte, first-body, and decodable latency; compare/trend/py-versions/report paths render null metrics as n/a; fixture manifests verify new compression samples
+    - perf(tools): compress performance test logs after server exit
+        - stream .log files into .log.gz, keep stall/log readers archive-aware, and exclude logs from baseline snapshots
+        - make VM result merges binary-safe with temporary directory cleanup, and add tools.perf logs compress for existing host logs
 - Template system:
     - feat: whole-server template system — configurable Jinja2 HTML templates for the directory browser, 401 error page, and admin pages
     - feat: `template_dir` config (env `WEBDAV_TEMPLATE_DIR`, CLI `--template-dir`) overrides bundled templates per file, with custom-dir-first resolution and bundled fallback

@@ -72,6 +72,11 @@
 .venv/bin/python -m tools.perf baseline promote output/perf/run-A               # 保存进代码库
 .venv/bin/python -m tools.perf compare --baseline pre-opt output/perf/run-B --output report.md
 
+# 历史日志压缩（递归扫描宿主 output/perf；先 dry-run 查看候选）
+.venv/bin/python -m tools.perf logs compress --dry-run
+.venv/bin/python -m tools.perf logs compress
+.venv/bin/python -m tools.perf logs compress --min-size 4096 --force
+
 # 一键 macOS 战役（compat → bench → micro → inproc → profile）
 .venv/bin/python -m tools.perf run
 
@@ -92,7 +97,9 @@
 
 固定 fixture 清单：4k.bin、64m.bin、put-4k.bin、4k.txt、64m.txt、4k.html、1m-incompressible.txt 与 dir-{10,100,1000}。默认按清单逐项校验字节数和 SHA-256，只补齐/修复缺失或损坏的受管文件，不删除 /fs 下的运行期产物；`fixtures --recreate` 重建清单内文件并保留未知文件。
 
-`vm compat` / `vm bench` 的结果经 `limactl cp` 取回并入同一 run 目录（标签带 `-lima` 后缀），`--run-dir` 可把多腿结果合并到一次 run。
+服务器日志在被测进程退出后自动归档为 `.log.gz` 并删除原始 `.log`；`.log.gz` 可直接用 `gzip -dc` 或 `zcat` 查看，`bench` 的 stall 解析等读取路径透明支持两种格式。`logs compress` 递归压缩宿主 `output/perf` 下的历史 `.log`（可传 `PATH` 指定目录），默认跳过最近 60 秒内修改的文件以防碰到活跃任务，`--force` 关闭该保护，`--min-size` 按字节过滤小文件，`--dry-run` 只报告候选数量和原始字节；命令不进入 Lima VM guest，且应在确认无性能任务运行时执行。
+
+`vm compat` / `vm bench` 的结果经 `limactl cp` 取回并以二进制方式合并进同一 run 目录（标签带 `-lima` 后缀），`--run-dir` 可把多腿结果合并到一次 run；`.log.gz` 原样保留，合并后残留的原始 `.log` 会兜底归档为 `.log.gz`。本地 `vm-fetch` 目录与临时 `vm-fetch-*.tgz` 在成功和失败路径都会清理，guest 的 `vm-results` 由下一轮覆盖。
 
 ### `TOOLS_PERF_*` 环境变量（repo 根 `.env` > 进程环境 > 默认值）
 
@@ -237,7 +244,7 @@ releases html 的图文由 `render_release_metric_svgs`（每解释器×变体�
 ## 8. baseline 与 compare 机制
 
 - 基线自动保存：`run` 与 `vm bench` 结束时自动把该时刻的 run 目录快照存为基线，命名规则为 `时间-短githash`（如 `20261011-162148-3b150a7`）；`baseline save --name` 可手动命名。
-- output 库基线只存轻量 JSON/md 工件（不含 raw 采样），完整数据保留在原 run 目录；`baseline save` 重名需 `--force`。
+- output 库基线只存轻量 JSON/md 工件（不含 raw 采样和 `.log`/`.log.gz` 日志），完整数据保留在原 run 目录；`baseline save` 重名需 `--force`。
 - 名字解析 repo 优先：`compare --baseline current` 与 `baseline show current` 都指向库内基线，output 库同名条目被遮蔽（`baseline list` 以 origin 列区分两者）。
 - `baseline remove` 拒绝库内基线（删除是 git 操作）；`baseline plot` 趋势只统计 output 库（库内 current 本是某条 output 基线的副本，重复计点无意义）。
 - `compare` 按（interpreter, variant, workload, concurrency）四元组对齐；比对报告默认写入新一侧 run 目录（`compare-report.md` + `.json`），`--output` 可指定路径；阈值使用比例差小数，只有 regressed 且超过 `--fail-threshold` 才以非零码退出，n/a 行不计入判定。

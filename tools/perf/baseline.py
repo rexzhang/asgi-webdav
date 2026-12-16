@@ -28,6 +28,7 @@ from typing import Any
 import click
 
 from tools.common.error import ToolError
+from tools.perf.logs import is_log_artifact
 from tools.perf.settings import Settings
 from tools.perf.summary import (
     SCHEMA_VERSION,
@@ -103,7 +104,7 @@ def save_baseline(
     for source in (
         sorted((run_dir / "compat").glob("*")) if (run_dir / "compat").exists() else []
     ):
-        if source.is_file():
+        if source.is_file() and not is_log_artifact(source):
             shutil.copy2(source, compat_dir / source.name)
 
     samples = collect_bench_samples(run_dir)

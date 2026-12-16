@@ -77,6 +77,7 @@ def _make_run(root: Path, *, marker: str, rps: float) -> Path:
     (compat / "summary.md").write_text("# compat", encoding="utf-8")
     (compat / "compat-config-py315.toml").write_text("[x]\n", encoding="utf-8")
     (compat / "compat-server-py315.log").write_text("log" * 100, encoding="utf-8")
+    (compat / "compat-server-py315.log.gz").write_bytes(b"compressed log")
     return run_dir
 
 
@@ -199,3 +200,13 @@ def test_list_all_baselines_merges_origins(env: Settings, tmp_path: Path) -> Non
     origins = [(str(e.get("origin")), str(e.get("name"))) for e in entries]
     # repo entry first; the colliding output 'current' is deduped away
     assert origins == [("repo", "current"), ("output", "other")]
+
+
+def test_save_baseline_excludes_logs(env: Settings, tmp_path: Path) -> None:
+    run_dir = _make_run(tmp_path, marker="logs", rps=1.0)
+    target, name = save_baseline(env, run_dir, "snap", force=True)
+    assert name == "snap"
+    files = _rel_files(target)
+    assert "compat/py315.json" in files
+    assert "compat/summary.md" in files
+    assert not any(path.endswith((".log", ".log.gz")) for path in files)

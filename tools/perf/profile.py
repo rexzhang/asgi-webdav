@@ -15,6 +15,7 @@ from tools.common.proc import run_argv
 from tools.perf.config_gen import build_config_dict, config_to_toml, fs_uri_for
 from tools.perf.interpreters import Interpreter
 from tools.perf.loadgen import run_driver_load
+from tools.perf.logs import compress_log, find_log_path, warn_on_failure
 from tools.perf.server import READY_TIMEOUT, _free_port, _probe_ready
 from tools.perf.settings import Settings, scrub_child_env
 from tools.perf.workloads import Workload
@@ -33,6 +34,10 @@ def _kill_port_listeners(port: int) -> None:
             os.kill(int(pid_text), 15)
         except (ValueError, ProcessLookupError, PermissionError):
             continue
+
+
+def _profile_log_hint(log_path: Path) -> Path:
+    return find_log_path(log_path) or log_path
 
 
 def run_profile(
@@ -118,7 +123,9 @@ def run_profile(
                     process.wait(timeout=15)
                 except subprocess.TimeoutExpired:
                     process.kill()
+                    process.wait(timeout=10)
             _kill_port_listeners(port)
+            warn_on_failure(compress_log(out_dir / log_name))
         return process.returncode == 0 and out_file.exists()
 
     main_flags = ["-a", "--binary"]
@@ -129,17 +136,20 @@ def run_profile(
     # NOTE: --async-aware is incompatible with --binary/--native/-a in the
     # 3.15 implementation, so it runs as a separate collapsed-only pass
     if not _sample(main_flags, binary_path, "profiler.log"):
+        log_hint = _profile_log_hint(out_dir / "profiler.log")
         msg = (
-            f"profiler failed, see {out_dir / 'profiler.log'}; "
+            f"profiler failed, see {log_hint}; "
             "on macOS this is usually the sampling permission"
         )
         raise ToolError(msg)
-    if async_aware:
-        _sample(
-            ["--async-aware", "--collapsed"],
-            out_dir / "collapsed-async.txt",
-            "profiler-async.log",
-        )
+    if async_aware and not _sample(
+        ["--async-aware", "--collapsed"],
+        out_dir / "collapsed-async.txt",
+        "profiler-async.log",
+    ):
+        log_hint = _profile_log_hint(out_dir / "profiler-async.log")
+        msg = f"async profiler failed, see {log_hint}"
+        raise ToolError(msg)
 
     for out_flag, name in (
         ("--collapsed", "collapsed.txt"),

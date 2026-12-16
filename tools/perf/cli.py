@@ -50,6 +50,7 @@ from tools.perf.loadgen import (
     resolve_loadgen,
     validate_driver_only_loadgen,
 )
+from tools.perf.logs import RECENT_LOG_SECONDS, archive_logs
 from tools.perf.profile import run_profile
 from tools.perf.py_versions import (
     PyVersionsInputs,
@@ -926,3 +927,61 @@ def py_versions(
 
 
 cli.add_command(baseline)
+
+
+@cli.group()
+def logs() -> None:
+    """Manage performance test logs."""
+
+
+@logs.command("compress")
+@click.argument("path", required=False, default=None, metavar="PATH")
+@click.option(
+    "--dry-run", is_flag=True, default=False, help="Report candidates without writing."
+)
+@click.option(
+    "--min-size",
+    type=click.IntRange(min=0),
+    default=0,
+    show_default=True,
+    metavar="BYTES",
+    help="Minimum .log size to archive.",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    help=f"Ignore the {RECENT_LOG_SECONDS:g}-second active guard.",
+)
+def logs_compress(path: str | None, dry_run: bool, min_size: int, force: bool) -> None:
+    """Compress .log files under PATH (default: output/perf)."""
+    settings = Settings.load()
+    root = Path(path) if path is not None else settings.log_dir
+    if not root.is_dir():
+        raise ToolError(f"log path is not a directory: {root}")
+    batch = archive_logs(
+        root,
+        min_size=min_size,
+        skip_recent_seconds=0.0 if force else RECENT_LOG_SECONDS,
+        dry_run=dry_run,
+    )
+    if batch.dry_run:
+        click.echo(
+            f"logs compress dry-run: {batch.compressed} candidate(s), "
+            f"{batch.raw_bytes} bytes"
+        )
+        return
+    ratio = (
+        f"{batch.compressed_bytes / batch.raw_bytes:.2%}"
+        if batch.raw_bytes > 0
+        else "n/a"
+    )
+    click.echo(
+        f"logs compress: compressed={batch.compressed} skipped={batch.skipped} "
+        f"failed={batch.failed} raw_bytes={batch.raw_bytes} "
+        f"compressed_bytes={batch.compressed_bytes} ratio={ratio}"
+    )
+    if batch.failed:
+        for failure in batch.failures:
+            click.echo(f"failed to archive {failure.path}: {failure.error}", err=True)
+        raise ToolError(f"{batch.failed} log file(s) failed to archive")

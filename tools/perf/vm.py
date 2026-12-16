@@ -17,6 +17,7 @@ from tools.common.lima import ensure_vm, vm_instance
 from tools.common.proc import guest_argv, run_argv
 from tools.perf.compat import collect_compat_entries, write_compat_summary
 from tools.perf.fixtures import ensure_fixtures
+from tools.perf.logs import archive_logs, warn_on_failure
 from tools.perf.settings import PROBE_TIMEOUT, Settings
 from tools.perf.summary import (
     collect_bench_samples,
@@ -486,22 +487,30 @@ def _run_vm_script_and_fetch(
     # after `limactl shell --` get no guest shell, so $HOME must expand there)
     tarball = f"/tmp/perf-results-{kind}.tgz"
     local_tgz = run_dir / f"vm-fetch-{kind}.tgz"
-    run_argv(
-        ["limactl", "cp", f"{settings.vm_name}:{tarball}", str(local_tgz)],
-        timeout=600.0,
-    )
-    import tarfile
+    vm_fetch_dir = run_dir / "vm-fetch"
+    shutil.rmtree(vm_fetch_dir, ignore_errors=True)
+    local_tgz.unlink(missing_ok=True)
+    try:
+        run_argv(
+            ["limactl", "cp", f"{settings.vm_name}:{tarball}", str(local_tgz)],
+            timeout=600.0,
+        )
+        import tarfile
 
-    if local_tgz.exists() and local_tgz.stat().st_size > 0:
-        with tarfile.open(local_tgz, "r:gz") as tar:
-            # each member stays under <kind>/... (packed with -C vm-results)
-            tar.extractall(path=run_dir / "vm-fetch", filter="data")
-        _merge_vm_results(run_dir / "vm-fetch" / kind, run_dir, kind)
-        shutil.rmtree(run_dir / "vm-fetch", ignore_errors=True)
+        if local_tgz.exists() and local_tgz.stat().st_size > 0:
+            with tarfile.open(local_tgz, "r:gz") as tar:
+                # each member stays under <kind>/... (packed with -C vm-results)
+                tar.extractall(path=vm_fetch_dir, filter="data")
+            _merge_vm_results(vm_fetch_dir / kind, run_dir, kind)
+            batch = archive_logs(run_dir / kind, skip_recent_seconds=0.0)
+            for failure in batch.failures:
+                warn_on_failure(failure)
+        else:
+            click.echo(f"vm {kind}: no results tarball fetched")
+    finally:
+        shutil.rmtree(vm_fetch_dir, ignore_errors=True)
         local_tgz.unlink(missing_ok=True)
-    else:
-        click.echo(f"vm {kind}: no results tarball fetched")
-    script_path.unlink(missing_ok=True)
+        script_path.unlink(missing_ok=True)
 
 
 def _merge_vm_results(local_dir: Path, run_dir: Path, kind: str) -> None:
@@ -514,9 +523,7 @@ def _merge_vm_results(local_dir: Path, run_dir: Path, kind: str) -> None:
         rel = item.relative_to(local_dir)
         target = run_dir / kind / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(
-            item.read_text(encoding="utf-8", errors="replace"), encoding="utf-8"
-        )
+        shutil.copy2(item, target)
 
 
 @vm.command()
