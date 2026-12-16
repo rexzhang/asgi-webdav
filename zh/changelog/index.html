@@ -2548,7 +2548,7 @@
                   
 
 <h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2022-02-26'><span class='material-icons' data-icon='doc_created'></span><time datetime='2022-02-26T10:24:03+00:00'>2022-02-26</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-01'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-01T11:22:25+00:00'>2026-12-01</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div><div class='avatar-wrapper' data-name='Pau Tallada Crespí' data-tippy-content data-tippy-raw='<a href="mailto:pau.tallada@gmail.com">Pau Tallada Crespí</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='pau.tallada@gmail.com' /></div><div class='avatar-wrapper' data-name='sbogaart@pic.es' data-tippy-content data-tippy-raw='<a href="mailto:sbogaart@pic.es">sbogaart@pic.es</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='sbogaart@pic.es' /></div><div class='avatar-wrapper' data-name='silviavandenbogaartmarzola' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">silviavandenbogaartmarzola</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2022-02-26'><span class='material-icons' data-icon='doc_created'></span><time datetime='2022-02-26T10:24:03+00:00'>2022-02-26</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-16'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-16T16:23:38+00:00'>2026-12-16</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div><div class='avatar-wrapper' data-name='Pau Tallada Crespí' data-tippy-content data-tippy-raw='<a href="mailto:pau.tallada@gmail.com">Pau Tallada Crespí</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='pau.tallada@gmail.com' /></div><div class='avatar-wrapper' data-name='sbogaart@pic.es' data-tippy-content data-tippy-raw='<a href="mailto:sbogaart@pic.es">sbogaart@pic.es</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='sbogaart@pic.es' /></div><div class='avatar-wrapper' data-name='silviavandenbogaartmarzola' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">silviavandenbogaartmarzola</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div></div></div></div></div>
 
 <h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
 <ul>
@@ -2556,6 +2556,29 @@
 <li>feat(cli)!: the bare asgi-webdav [OPTIONS] form is removed<ul>
 <li>start the server via asgi-webdav serve [OPTIONS]; add serve to scripts and container CMDs</li>
 <li>options and short flags are unchanged; dataclass-click joins the runtime dependencies</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>WebDAV support:<ul>
+<li>feat(compression): negotiate and stream compressed responses<ul>
+<li>gzip/deflate/zstd selection from multi-value Accept-Encoding with q-values, Vary, weak ETags, 406 handling, and 206/416/no-body/HEAD hard bypasses</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>Performance:<ul>
+<li>perf(compression): stream gzip and offload bounded large-response compression<ul>
+<li>zlib streaming with aggregated ASGI body writes; per-loop worker pools controlled by compression.worker_count (default 1, range 0..64), with sync fallback when lifespan state is unavailable</li>
+</ul>
+</li>
+<li>perf(tools): add compression benchmarks and null-safe comparison reports<ul>
+<li>stdlib driver records first-byte, first-body, and decodable latency; compare/trend/py-versions/report paths render null metrics as n/a; fixture manifests verify new compression samples</li>
+</ul>
+</li>
+<li>perf(tools): compress performance test logs after server exit<ul>
+<li>stream .log files into .log.gz, keep stall/log readers archive-aware, and exclude logs from baseline snapshots</li>
+<li>make VM result merges binary-safe with temporary directory cleanup, and add tools.perf logs compress for existing host logs</li>
 </ul>
 </li>
 </ul>
@@ -2585,6 +2608,10 @@
 <li>Commands: build/push/send/deploy/pypi-build/pypi-publish/mkdocs under a chained dataclass-click CLI with a global --env switch; per-stage deployment semantics unchanged</li>
 <li>All private values (ssh targets, registry, image identity) move to deploy.toml (not committed); cp deploy.toml.example deploy.toml and fill real values once before deploying</li>
 <li>the base-image pull degrades to a tolerated refresh — build proceeds from the local docker cache when Docker Hub is unreachable, and aborts only when no cached base image exists</li>
+</ul>
+</li>
+<li>refactor(response): split the response module into a managed package<ul>
+<li>response/common.py centralizes header helpers and shared response types; dedicated model, negotiation, codecs, compression, senders, and hide modules replace the monolith</li>
 </ul>
 </li>
 </ul>

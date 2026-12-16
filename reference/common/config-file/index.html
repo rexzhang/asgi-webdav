@@ -2624,7 +2624,7 @@
                   
 
 <h1 id="config-file">Config File<a class="headerlink" href="#config-file" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-11-13'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-11-13T13:08:12+00:00'>2026-11-13</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-16'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-16T09:03:41+00:00'>2026-12-16</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
 
 <h2 id="webdavtoml-file"><code>webdav.toml</code> file<a class="headerlink" href="#webdavtoml-file" title="Permanent link">&para;</a></h2>
 <h3 id="convert-json-to-toml">Convert <code>.json</code> to <code>.toml</code><a class="headerlink" href="#convert-json-to-toml" title="Permanent link">&para;</a></h3>
@@ -3353,7 +3353,7 @@ templates.</p>
 <h3 id="compression-object"><code>Compression</code> Object<a class="headerlink" href="#compression-object" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Introduced in 0.5</li>
-<li>Last updated in 1.6</li>
+<li>Last updated in 2.4</li>
 </ul>
 <table>
 <thead>
@@ -3401,8 +3401,17 @@ templates.</p>
 <td>v0.5</td>
 <td><code>"^application/xml$&amp;#124;^text/"</code></td>
 </tr>
+<tr>
+<td>worker_count</td>
+<td>int</td>
+<td><code>1</code></td>
+<td>v2.4</td>
+<td><code>0</code>/<code>1</code>/<code>2</code></td>
+</tr>
 </tbody>
 </table>
+<p><code>worker_count</code> limits the number of compression jobs running concurrently in the per-event-loop compression worker pool. The default <code>1</code> moves eligible large response compression off the event loop without enabling parallel compression for different responses. Small responses are still compressed synchronously. Set <code>0</code> to disable worker offload while keeping response compression; set <code>compression.enable</code> to <code>false</code> to disable compression itself. Accepted values are integers from 0 to 64.</p>
+<p>Values greater than 1 allow different responses to be compressed in parallel, but never compress a single response stream in parallel. Configure the value against the service's total CPU budget; multi-process or multi-event-loop deployments can create one pool per event loop. Start with <code>1</code>, and try <code>2</code> only when compression waiting is a measured bottleneck and CPU capacity remains, using short-request p99 latency and download throughput to decide. Without ASGI lifespan state support, compression falls back to synchronous execution.</p>
 <h4 id="compresslevel-object"><code>CompressLevel</code> Object<a class="headerlink" href="#compresslevel-object" title="Permanent link">&para;</a></h4>
 <ul>
 <li>Introduced in 0.5</li>
