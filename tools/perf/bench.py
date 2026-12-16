@@ -21,6 +21,14 @@ from tools.perf.settings import Settings
 from tools.perf.workloads import WORKLOAD_TABLE, Workload
 
 
+def _round_optional(value: float | None, digits: int) -> float | None:
+    return round(value, digits) if value is not None else None
+
+
+def _optional_float(value: object) -> float | None:
+    return None if value is None else float(value)  # type: ignore[arg-type]
+
+
 @dataclass
 class BenchSample:
     interpreter: str
@@ -28,14 +36,21 @@ class BenchSample:
     workload: str
     concurrency: int
     rps: float
-    lat_ms_p50: float
-    lat_ms_p99: float
+    lat_ms_p50: float | None
+    lat_ms_p99: float | None
     requests: int
     errors: int
     duration: float
     server_cpu_s: float  # server CPU seconds, per bench sample (per repeat)
     loadgen: str
     unstable: bool = False
+    first_byte_ms_p50: float | None = None
+    first_byte_ms_p99: float | None = None
+    first_body_ms_p50: float | None = None
+    first_body_ms_p99: float | None = None
+    decodable_ms_p50: float | None = None
+    decodable_ms_p99: float | None = None
+    mismatches: int = 0
 
     @property
     def key(self) -> tuple[str, str, str, int]:
@@ -48,32 +63,47 @@ class BenchSample:
             "workload": self.workload,
             "concurrency": self.concurrency,
             "rps": round(self.rps, 2),
-            "lat_ms_p50": round(self.lat_ms_p50, 3),
-            "lat_ms_p99": round(self.lat_ms_p99, 3),
+            "lat_ms_p50": _round_optional(self.lat_ms_p50, 3),
+            "lat_ms_p99": _round_optional(self.lat_ms_p99, 3),
             "requests": self.requests,
             "errors": self.errors,
             "duration": round(self.duration, 3),
             "server_cpu_s": round(self.server_cpu_s, 3),
             "loadgen": self.loadgen,
             "unstable": self.unstable,
+            "first_byte_ms_p50": _round_optional(self.first_byte_ms_p50, 3),
+            "first_byte_ms_p99": _round_optional(self.first_byte_ms_p99, 3),
+            "first_body_ms_p50": _round_optional(self.first_body_ms_p50, 3),
+            "first_body_ms_p99": _round_optional(self.first_body_ms_p99, 3),
+            "decodable_ms_p50": _round_optional(self.decodable_ms_p50, 3),
+            "decodable_ms_p99": _round_optional(self.decodable_ms_p99, 3),
+            "mismatches": self.mismatches,
         }
 
     @classmethod
     def from_dict(cls, item: dict[str, Any]) -> BenchSample:
+        raw_mismatches = item.get("mismatches", 0)
         return cls(
             interpreter=item["interpreter"],
             variant=item["variant"],
             workload=item["workload"],
             concurrency=int(item["concurrency"]),
             rps=float(item["rps"]),
-            lat_ms_p50=float(item["lat_ms_p50"]),
-            lat_ms_p99=float(item["lat_ms_p99"]),
+            lat_ms_p50=_optional_float(item["lat_ms_p50"]),
+            lat_ms_p99=_optional_float(item["lat_ms_p99"]),
             requests=int(item["requests"]),
             errors=int(item["errors"]),
             duration=float(item["duration"]),
             server_cpu_s=float(item["server_cpu_s"]),
             loadgen=item["loadgen"],
             unstable=bool(item.get("unstable", False)),
+            first_byte_ms_p50=_optional_float(item.get("first_byte_ms_p50")),
+            first_byte_ms_p99=_optional_float(item.get("first_byte_ms_p99")),
+            first_body_ms_p50=_optional_float(item.get("first_body_ms_p50")),
+            first_body_ms_p99=_optional_float(item.get("first_body_ms_p99")),
+            decodable_ms_p50=_optional_float(item.get("decodable_ms_p50")),
+            decodable_ms_p99=_optional_float(item.get("decodable_ms_p99")),
+            mismatches=int(raw_mismatches) if raw_mismatches is not None else 0,
         )
 
 
@@ -98,9 +128,11 @@ def bench_one_combo(
     warmup: int,
 ) -> BenchSample:
     count = workload.count_mode
+    use_driver = ctx.loadgen == "driver" or workload.driver_only
     loader: Callable[..., dict[str, Any]] = (
-        run_oha_load if ctx.loadgen == "oha" else run_driver_load
+        run_driver_load if use_driver else run_oha_load
     )
+    actual_loadgen = "driver" if use_driver else ctx.loadgen
     combos_dir = (
         ctx.run_dir
         / "bench"
@@ -110,25 +142,23 @@ def bench_one_combo(
         / f"c{concurrency}"
     )
     combos_dir.mkdir(parents=True, exist_ok=True)
-    raws: list[dict[str, Any]] = []
-    for index in range(warmup + repeats):
+    for index in range(warmup):
         raw = loader(workload, server.port, concurrency, duration=duration, count=count)
-        raws.append(raw)
-        (combos_dir / f"raw-{index}.json").write_text(
+        (combos_dir / f"raw-warm-{index}.json").write_text(
             json.dumps(raw.get("raw", raw), indent=2) + "\n", encoding="utf-8"
         )
     # measure the CPU delta AFTER the warmup so server_cpu_s covers only the
     # counted repeats (warmup samples are discarded from rps/p99 as well)
     cpu_before = server.cpu_seconds()
+    effective: list[dict[str, Any]] = []
     for index in range(repeats):
         raw = loader(workload, server.port, concurrency, duration=duration, count=count)
-        raws.append(raw)
-        (combos_dir / f"raw-warm-{index}.json").write_text(
+        effective.append(raw)
+        (combos_dir / f"raw-{index}.json").write_text(
             json.dumps(raw.get("raw", raw), indent=2) + "\n", encoding="utf-8"
         )
     cpu_per_repeat = max(0.0, server.cpu_seconds() - cpu_before) / max(1, repeats)
 
-    effective = raws[warmup:]
     rps_list = [item["rps"] for item in effective]
     median_rps = statistics.median(rps_list)
     mad = (
@@ -143,14 +173,21 @@ def bench_one_combo(
         workload=workload.name,
         concurrency=concurrency,
         rps=median_rps,
-        lat_ms_p50=median.get("lat_ms_p50", 0.0),
-        lat_ms_p99=median.get("lat_ms_p99", 0.0),
+        lat_ms_p50=_optional_float(median.get("lat_ms_p50")),
+        lat_ms_p99=_optional_float(median.get("lat_ms_p99")),
         requests=int(median.get("requests", 0)),
         errors=int(median.get("errors", 0)),
-        duration=median.get("duration", 0.0),
+        duration=float(median.get("duration", 0.0)),
         server_cpu_s=cpu_per_repeat,
-        loadgen=ctx.loadgen,
+        loadgen=actual_loadgen,
         unstable=mad > 0.05,
+        first_byte_ms_p50=_optional_float(median.get("first_byte_ms_p50")),
+        first_byte_ms_p99=_optional_float(median.get("first_byte_ms_p99")),
+        first_body_ms_p50=_optional_float(median.get("first_body_ms_p50")),
+        first_body_ms_p99=_optional_float(median.get("first_body_ms_p99")),
+        decodable_ms_p50=_optional_float(median.get("decodable_ms_p50")),
+        decodable_ms_p99=_optional_float(median.get("decodable_ms_p99")),
+        mismatches=int(median.get("mismatches", 0) or 0),
     )
     (combos_dir / "sample.json").write_text(
         json.dumps(sample.to_dict(), indent=2) + "\n", encoding="utf-8"
@@ -204,9 +241,14 @@ def run_bench_for_interpreter(
                         warmup=warmup,
                     )
                     ctx.samples.append(sample)
+                    p99_text = (
+                        f"{sample.lat_ms_p99:.1f}"
+                        if sample.lat_ms_p99 is not None
+                        else "n/a"
+                    )
                     click.echo(
                         f"  {interp.label}/{variant}/{workload.name}/c{concurrency}: "
-                        f"{sample.rps:.1f} rps, p99 {sample.lat_ms_p99:.1f} ms"
+                        f"{sample.rps:.1f} rps, p99 {p99_text} ms"
                         f"{', UNSTABLE' if sample.unstable else ''}"
                     )
                     time.sleep(ctx.settings.cooldown)

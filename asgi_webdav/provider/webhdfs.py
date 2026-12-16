@@ -21,6 +21,7 @@ from asgi_webdav.constants import (
     DAVPath,
     DAVPropertyIdentity,
     DAVResponseBodyGenerator,
+    DAVResponseBodyStream,
     DAVResponseContentRange,
     DAVTime,
 )
@@ -258,7 +259,7 @@ class WebHDFSProvider(DAVProvider):
     async def _do_get(self, request: DAVRequest) -> tuple[
         int,
         DAVPropertyBasicData | None,
-        DAVResponseBodyGenerator | None,
+        DAVResponseBodyStream | None,
         DAVResponseContentRange | None,
     ]:
         url_path = self._get_url_path(request.dist_src_path, request.user.username)
@@ -355,9 +356,7 @@ class WebHDFSProvider(DAVProvider):
                 yield previous_chunk, True
                 previous_chunk = chunk
 
-            # NOTE: an empty body yields None here (pinned by
-            # test_dav_response_generator_empty); typing it would change behavior
-            yield previous_chunk, False  # type: ignore[misc]
+            yield previous_chunk or b"", False
 
     async def _do_head(
         self, request: DAVRequest

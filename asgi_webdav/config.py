@@ -12,6 +12,7 @@ from dataclass_wizard import EnvWizard, JSONWizard
 
 from asgi_webdav.cache import DAVCacheType
 from asgi_webdav.constants import (
+    COMPRESSION_WORKER_COUNT_MAX,
     DEFAULT_FILENAME_CONTENT_TYPE_MAPPING,
     DEFAULT_HTTP_BASIC_AUTH_CACHE_TIMEOUT,
     DEFAULT_PASSWORD,
@@ -124,6 +125,18 @@ class Compression:
     level: DAVCompressLevel = DAVCompressLevel.RECOMMEND
 
     content_type_user_rule: str = ""
+    worker_count: int = 1
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.worker_count, bool)
+            or not isinstance(self.worker_count, int)
+            or not 0 <= self.worker_count <= COMPRESSION_WORKER_COUNT_MAX
+        ):
+            raise ValueError(
+                "compression.worker_count must be an integer between "
+                f"0 and {COMPRESSION_WORKER_COUNT_MAX}"
+            )
 
 
 @dataclass

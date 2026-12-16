@@ -13,6 +13,7 @@ from asgiref.typing import (
 )
 
 from asgi_webdav.constants import DAVHeaders
+from asgi_webdav.response.common import merge_vary_value
 
 """
 - https://developer.mozilla.org/zh-CN/docs/Web/HTTP/CORS
@@ -288,10 +289,4 @@ class ASGIMiddlewareCORS:
     def allow_explicit_origin(headers: DAVHeaders, origin: bytes) -> None:
         headers[b"access-control-allow-origin"] = origin
 
-        vary = headers.get(b"vary")
-        if vary is not None:
-            vary = b", ".join([vary, b"Origin"])
-        else:
-            vary = b"Origin"
-
-        headers[b"vary"] = vary
+        headers[b"vary"] = merge_vary_value(headers.get(b"vary"), b"Origin")

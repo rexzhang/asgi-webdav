@@ -5,6 +5,7 @@ import errno
 import json
 import os
 import shutil
+from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import dataclass
 from logging import getLogger
@@ -28,7 +29,7 @@ from asgi_webdav.constants import (
     DAVPath,
     DAVPropertyIdentity,
     DAVPropertyPatchEntry,
-    DAVResponseBodyGenerator,
+    DAVResponseBodyStream,
     DAVResponseContentRange,
     DAVTime,
 )
@@ -477,60 +478,139 @@ async def _update_extra_property(
     return True
 
 
-async def _dav_response_body_generator(
+class _FileResponseBodyStream:
+    """Own a probe-opened file and make close safe before first iteration."""
+
+    def __init__(
+        self,
+        probe: _FileProbe,
+        file_size: int,
+        content_range: DAVResponseContentRange | None = None,
+        block_size: int = RESPONSE_DATA_BLOCK_SIZE,
+    ) -> None:
+        self._fp = probe.fp
+        self._first_data = probe.first_data
+        self._file_size = file_size
+        self._content_range = content_range
+        self._block_size = block_size
+        self._first_pending = content_range is None
+        self._served = 0
+        self._seek_to = (
+            content_range.content_start if content_range is not None else None
+        )
+        self._finished = False
+        self._closed = False
+        self._pending_task: asyncio.Future[bytes] | None = None
+        self._pending_requested = 0
+        self._pending_is_last = False
+        self._close_task: asyncio.Future[None] | None = None
+
+    def __aiter__(self) -> AsyncIterator[tuple[bytes, bool]]:
+        return self
+
+    async def __anext__(self) -> tuple[bytes, bool]:
+        if self._closed or self._close_task is not None:
+            raise StopAsyncIteration
+
+        if self._first_pending:
+            self._first_pending = False
+            self._served = len(self._first_data)
+            more_body = self._fp is not None and self._served < self._file_size
+            if not more_body:
+                self._finished = True
+            return self._first_data, more_body
+
+        if self._finished:
+            if self._fp is not None and not self._fp.closed:
+                await self.aclose()
+            else:
+                self._closed = True
+            raise StopAsyncIteration
+
+        if self._content_range is None:
+            requested = min(self._block_size, self._file_size - self._served)
+            is_last = self._served + requested >= self._file_size
+            seek_to: int | None = None
+        else:
+            remain = self._content_range.content_length - self._served
+            if self._fp is None or remain <= 0:
+                self._finished = True
+                raise StopAsyncIteration
+            requested = min(self._block_size, remain)
+            is_last = self._served + requested >= self._content_range.content_length
+            seek_to = self._seek_to
+
+        if self._pending_task is None:
+            new_task = asyncio.ensure_future(
+                _read_block_async(self._fp, requested, is_last, seek_to=seek_to)
+            )
+            self._pending_task = new_task
+            self._pending_requested = requested
+            self._pending_is_last = is_last
+            self._seek_to = None
+
+        pending_task = self._pending_task
+        assert pending_task is not None
+        try:
+            data = await asyncio.shield(pending_task)
+        except asyncio.CancelledError:
+            raise
+        except BaseException:
+            self._pending_task = None
+            self._finished = True
+            raise
+
+        self._pending_task = None
+        self._served += len(data)
+        if self._pending_is_last or len(data) < self._pending_requested:
+            self._finished = True
+        return data, not self._finished
+
+    def _ensure_close_task(self) -> asyncio.Future[None]:
+        if self._close_task is not None:
+            return self._close_task
+
+        async def _drain_and_close() -> None:
+            pending_task = self._pending_task
+            self._pending_task = None
+            if pending_task is not None and not pending_task.done():
+                try:
+                    await pending_task
+                except BaseException:
+                    pass
+            fp = self._fp
+            if fp is not None and not fp.closed:
+                try:
+                    await _close_fp(fp)
+                except Exception as e:
+                    logger.warning(f"close file response stream failed: {e}")
+
+        self._close_task = asyncio.ensure_future(_drain_and_close())
+        return self._close_task
+
+    async def aclose(self) -> None:
+        self._closed = True
+        close_task = self._ensure_close_task()
+        cancelled = False
+        while True:
+            try:
+                await asyncio.shield(close_task)
+            except asyncio.CancelledError:
+                cancelled = True
+                continue
+            else:
+                break
+        if cancelled:
+            raise asyncio.CancelledError
+
+
+def _dav_response_body_stream(
     probe: _FileProbe,
     file_size: int,
     content_range: DAVResponseContentRange | None = None,
     block_size: int = RESPONSE_DATA_BLOCK_SIZE,
-) -> DAVResponseBodyGenerator:
-    """consume the probe: stream first_data plus the remaining blocks of
-    the already-open fp (None -> nothing more to stream).  Reads are
-    ledgered by file_size (or the range span) so the final read closes
-    the fp in its own hop; a short read inside the ledger (file
-    truncated under us) ends the stream with more_body=False."""
-    fp = probe.fp
-    try:
-        if content_range is None:
-            served = len(probe.first_data)
-            more_body = fp is not None and served < file_size
-            yield probe.first_data, more_body
-
-            if fp is None:
-                return
-            while more_body:
-                requested = min(block_size, file_size - served)
-                data = await _read_block_async(
-                    fp, requested, served + requested >= file_size
-                )
-                served += len(data)
-                more_body = served < file_size and len(data) == requested
-                yield data, more_body
-                if len(data) < requested:
-                    # EOF proven inside the ledger (truncation race) —
-                    # the read already closed the fp
-                    break
-
-        else:
-            if fp is None:
-                return
-            remain = content_range.content_length
-            served = 0
-            seek_to: int | None = content_range.content_start
-            while served < remain:
-                requested = min(block_size, remain - served)
-                data = await _read_block_async(
-                    fp, requested, served + requested >= remain, seek_to=seek_to
-                )
-                seek_to = None
-                served += len(data)
-                more_body = served < remain and len(data) == requested
-                yield data, more_body
-                if len(data) < requested:
-                    break
-
-    finally:
-        if fp is not None and not fp.closed:
-            await _close_fp(fp)
+) -> DAVResponseBodyStream:
+    return _FileResponseBodyStream(probe, file_size, content_range, block_size)
 
 
 class FileSystemProvider(DAVProvider):
@@ -785,7 +865,7 @@ class FileSystemProvider(DAVProvider):
     async def _do_get(self, request: DAVRequest) -> tuple[
         int,
         DAVPropertyBasicData | None,
-        DAVResponseBodyGenerator | None,
+        DAVResponseBodyStream | None,
         DAVResponseContentRange | None,
     ]:
         if self._request_targets_reserved(request):
@@ -817,7 +897,7 @@ class FileSystemProvider(DAVProvider):
             return (
                 200,
                 dav_property.basic_data,
-                _dav_response_body_generator(probe, file_size),
+                _dav_response_body_stream(probe, file_size),
                 None,
             )
 
@@ -847,7 +927,7 @@ class FileSystemProvider(DAVProvider):
             return (
                 200,
                 dav_property.basic_data,
-                _dav_response_body_generator(probe, file_size),
+                _dav_response_body_stream(probe, file_size),
                 None,
             )
 
@@ -855,7 +935,7 @@ class FileSystemProvider(DAVProvider):
         return (
             206,
             dav_property.basic_data,
-            _dav_response_body_generator(probe, file_size, response_content_range),
+            _dav_response_body_stream(probe, file_size, response_content_range),
             response_content_range,
         )
 

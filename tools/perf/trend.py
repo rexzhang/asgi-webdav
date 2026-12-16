@@ -17,14 +17,8 @@ from typing import Any
 
 from tools.common.error import ToolError
 from tools.perf.bench import BenchSample
+from tools.perf.comparison import metric_value
 from tools.perf.settings import Settings
-
-# higher value = better? used for the "lower is better" annotations
-METRIC_IMPROVES_WITH_HIGHER: dict[str, bool] = {
-    "rps": True,
-    "p99": False,
-    "cpu_per_req": False,
-}
 
 METRIC_LABEL: dict[str, str] = {
     "rps": "throughput (rps, higher is better)",
@@ -44,15 +38,6 @@ PALETTE = (
     "#bcbd22",
     "#7f7f7f",
 )
-
-
-def metric_value(sample: BenchSample, metric: str) -> float:
-    if metric == "rps":
-        return sample.rps
-    if metric == "p99":
-        return sample.lat_ms_p99
-    requests = sample.requests or 1
-    return sample.server_cpu_s / requests * 1000.0
 
 
 def collect_trend(
@@ -87,7 +72,7 @@ def collect_trend(
         raise ToolError(msg)
 
     baselines: list[dict[str, Any]] = []
-    per_baseline: list[dict[str, float]] = []
+    per_baseline: list[dict[str, float | None]] = []
     workload_order: list[str] = []
     interpreter_order: list[str] = []
     conc_order: list[int] = []
@@ -103,7 +88,7 @@ def collect_trend(
                 "git_describe": project.get("git_describe"),
             }
         )
-        measured: dict[str, float] = {}
+        measured: dict[str, float | None] = {}
         for sample in load_summary_tolerant(baseline_dir(settings, name)):
             if interpreter_filter and sample.interpreter not in interpreter_filter:
                 continue
@@ -152,7 +137,9 @@ def load_summary_tolerant(baseline_path: Path) -> list[BenchSample]:
         return []
 
 
-def _fmt_value(metric: str, value: float) -> str:
+def _fmt_value(metric: str, value: float | None) -> str:
+    if value is None:
+        return "n/a"
     return f"{value:.1f}" if metric == "rps" else f"{value:.2f}"
 
 
@@ -223,9 +210,9 @@ def render_trend_svg(trend: dict[str, Any]) -> str:
                 key = f"{workload}|{interpreter}|{c}"
                 if key not in trend["series"]:
                     continue
-                panel_max = max(
-                    panel_max, *(v for v in trend["series"][key] if v is not None)
-                )
+                for value in trend["series"][key]:
+                    if value is not None and value > panel_max:
+                        panel_max = value
         panel_max = panel_max * 1.15 if panel_max > 0 else 1.0
 
         parts.append(
@@ -388,18 +375,15 @@ def render_trend_markdown(trend: dict[str, Any]) -> str:
                 series = trend["series"].get(key)
                 if not series:
                     continue
-                cells = [
-                    _fmt_value(trend["metric"], v) if v is not None else "-"
-                    for v in series
-                ]
+                cells = [_fmt_value(trend["metric"], v) for v in series]
                 first = next((v for v in series if v is not None), None)
                 last = next((v for v in reversed(series) if v is not None), None)
-                if first and last:
+                if first is not None and last is not None and first != 0:
                     first_values[key] = first
                     ratio = last / first
                     vs = f"{ratio:.2f}x"
                 else:
-                    vs = "-"
+                    vs = "n/a"
                 lines.append(
                     f"| {interpreter} | {c} | " + " | ".join(cells) + f" | {vs} |"
                 )

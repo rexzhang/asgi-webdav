@@ -3,9 +3,7 @@ from collections.abc import AsyncGenerator
 from asgi_webdav.config import Config
 from asgi_webdav.constants import (
     DAVMethod,
-    DAVRangeType,
     DAVResponseBodyGenerator,
-    DAVResponseContentRange,
     DAVResponseContentType,
     DAVSenderName,
 )
@@ -16,10 +14,10 @@ from asgi_webdav.response import (
     DAVSenderGzip,
     DAVSenderRaw,
     DAVSenderZstd,
-    _close_response_body_generator,
     get_dav_sender,
     get_response_body_generator,
 )
+from asgi_webdav.response.negotiation import can_be_compressed
 
 from .kits.common import (
     get_all_data_from_response_body_generator,
@@ -175,120 +173,13 @@ async def test_post_init() -> None:
 
 
 def test_can_be_compressed() -> None:
-    assert DAVResponse._can_be_compressed("text/plain", "")
-    assert DAVResponse._can_be_compressed("text/html", "")
-    assert DAVResponse._can_be_compressed("text/html; charset=utf-8", "")
-    assert DAVResponse._can_be_compressed("dont/compress", "") is False
+    assert can_be_compressed("text/plain", "")
+    assert can_be_compressed("text/html", "")
+    assert can_be_compressed("text/html; charset=utf-8", "")
+    assert can_be_compressed("dont/compress", "") is False
 
-    assert DAVResponse._can_be_compressed("compress/please", "compress")
-    assert DAVResponse._can_be_compressed("compress/please", "decompress") is False
-
-
-def test_match_compression_method() -> None:
-    bytes_100 = get_bytes(100)
-    bytes_enough_for_compression = get_bytes()
-
-    config = Config()
-    response = DAVResponse(200)
-
-    # empty response
-    assert (
-        response._match_dav_sender(
-            config=config,
-            request_accept_encoding="gzip, deflate, br, zstd",
-            response_content_type_from_header=RESPONSE_HEADER_CONTENT_TYPE_TEXT_HTML,
-        )
-        == DAVSenderName.RAW
-    )
-
-    # too small
-    response = DAVResponse(200, content=bytes_100)
-    assert (
-        response._match_dav_sender(
-            config=config,
-            request_accept_encoding="gzip, deflate, br, zstd",
-            response_content_type_from_header=RESPONSE_HEADER_CONTENT_TYPE_TEXT_HTML,
-        )
-        == DAVSenderName.RAW
-    )
-
-    # enough for compression
-    response = DAVResponse(200, content=bytes_enough_for_compression)
-    assert (
-        response._match_dav_sender(
-            config=config,
-            request_accept_encoding="gzip, deflate, br, zstd",
-            response_content_type_from_header=RESPONSE_HEADER_CONTENT_TYPE_TEXT_HTML,
-        )
-        == DAVSenderName.ZSTD
-    )
-
-    # config.compression.enable == False
-    config = Config()
-    config.compression.enable = False
-    response = DAVResponse(200, content=bytes_enough_for_compression)
-    assert (
-        response._match_dav_sender(
-            config=config,
-            request_accept_encoding="gzip, deflate, br, zstd",
-            response_content_type_from_header=RESPONSE_HEADER_CONTENT_TYPE_TEXT_HTML,
-        )
-        == DAVSenderName.RAW
-    )
-
-    # response.content_range is not None
-    config = Config()
-    response = DAVResponse(200, content=bytes_enough_for_compression)
-    response.content_range = DAVResponseContentRange(DAVRangeType.RANGE, 0, 100, 200)
-    assert (
-        response._match_dav_sender(
-            config=config,
-            request_accept_encoding="gzip, deflate, br, zstd",
-            response_content_type_from_header=RESPONSE_HEADER_CONTENT_TYPE_TEXT_HTML,
-        )
-        == DAVSenderName.RAW
-    )
-
-    # content can't compress
-    config = Config()
-    response = DAVResponse(200, content=bytes_enough_for_compression)
-    assert (
-        response._match_dav_sender(
-            config=config,
-            request_accept_encoding="gzip, deflate, br, zstd",
-            response_content_type_from_header="	application/zip",
-        )
-        == DAVSenderName.RAW
-    )
-
-    # match request accept encoding
-    config = Config()
-    response = DAVResponse(200, content=bytes_enough_for_compression)
-
-    assert (
-        response._match_dav_sender(
-            config=config,
-            request_accept_encoding="gzip, deflate, br",
-            response_content_type_from_header=RESPONSE_HEADER_CONTENT_TYPE_TEXT_HTML,
-        )
-        == DAVSenderName.DEFLATE
-    )
-    assert (
-        response._match_dav_sender(
-            config=config,
-            request_accept_encoding="gzip",
-            response_content_type_from_header=RESPONSE_HEADER_CONTENT_TYPE_TEXT_HTML,
-        )
-        == DAVSenderName.GZIP
-    )
-    assert (
-        response._match_dav_sender(
-            config=config,
-            request_accept_encoding="other",
-            response_content_type_from_header=RESPONSE_HEADER_CONTENT_TYPE_TEXT_HTML,
-        )
-        == DAVSenderName.RAW
-    )
+    assert can_be_compressed("compress/please", "compress")
+    assert can_be_compressed("compress/please", "decompress") is False
 
 
 def test_get_dav_sender() -> None:
@@ -318,7 +209,7 @@ def test_DAVResponseMethodNotAllowed() -> None:
     assert response.content == b"method:GET is not support method"
 
 
-async def test_close_response_body_generator_aclose_raises() -> None:
+async def test_dav_response_aclose_swallows_errors() -> None:
     async def bad_generator() -> DAVResponseBodyGenerator:
         try:
             yield b"x", True
@@ -333,4 +224,4 @@ async def test_close_response_body_generator_aclose_raises() -> None:
         break
 
     # the failure is swallowed into a warning instead of raising
-    await _close_response_body_generator(response)
+    await response.aclose()

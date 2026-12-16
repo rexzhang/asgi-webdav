@@ -18,7 +18,7 @@ from asgi_webdav.constants import (
     DAVRequestIf,
     DAVRequestIfConditionType,
     DAVRequestRange,
-    DAVResponseBodyGenerator,
+    DAVResponseBodyStream,
     DAVResponseContentRange,
     DAVResponseContentType,
 )
@@ -673,7 +673,7 @@ class DAVProvider:
     async def do_get(self, request: DAVRequest) -> tuple[
         int,
         DAVPropertyBasicData | None,
-        DAVResponseBodyGenerator | None,
+        DAVResponseBodyStream | None,
         DAVResponseContentRange | None,
     ]:
         return await self._do_get(request)
@@ -681,7 +681,7 @@ class DAVProvider:
     async def _do_get(self, request: DAVRequest) -> tuple[
         int,
         DAVPropertyBasicData | None,
-        DAVResponseBodyGenerator | None,
+        DAVResponseBodyStream | None,
         DAVResponseContentRange | None,
     ]:
         # 404, None, None, False
@@ -692,11 +692,18 @@ class DAVProvider:
     async def do_head(self, request: DAVRequest) -> DAVResponse:
         http_status, property_basic_data = await self._do_head(request)
         if http_status == 200:
-            headers = property_basic_data.get_get_head_response_headers()  # type: ignore
+            assert property_basic_data is not None
+            headers = property_basic_data.get_get_head_response_headers()
             response = DAVResponse(
                 status=http_status,
                 headers=headers,
+                representation_length=(
+                    None
+                    if property_basic_data.is_collection
+                    else property_basic_data.content_length
+                ),
                 content_range_support=self.feature.content_range,
+                response_type=DAVResponseContentType.ANY,
             )
         else:
             response = DAVResponse(404)  # TODO

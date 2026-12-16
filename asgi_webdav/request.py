@@ -3,6 +3,7 @@ from __future__ import annotations
 import pprint
 import re
 import urllib.parse
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from logging import getLogger
@@ -419,6 +420,70 @@ def _parse_header_accept_encoding(header_accept_encoding: bytes | None) -> str:
             return header_accept_encoding.decode()
 
 
+_ACCEPT_ENCODING_TOKEN_PATTERN = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+_ACCEPT_ENCODING_QVALUE_PATTERN = re.compile(r"^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$")
+
+
+def parse_accept_encoding(
+    scope_headers: Iterable[tuple[bytes, bytes]],
+) -> dict[str, float] | None:
+    """Parse all Accept-Encoding field values into coding -> minimum q.
+
+    Returns None when the field is absent or empty. Malformed list members
+    are ignored instead of failing the request.
+    """
+    values = [
+        value for key, value in scope_headers if key.lower() == b"accept-encoding"
+    ]
+    if not values:
+        return None
+
+    combined = b",".join(values)
+    if not combined.strip(b" \t"):
+        return None
+
+    qualities: dict[str, float] = dict()
+    for raw_item in combined.split(b","):
+        raw_item = raw_item.strip(b" \t")
+        if not raw_item:
+            continue
+
+        parts = raw_item.split(b";")
+        try:
+            coding = parts[0].strip(b" \t").decode("ascii").lower()
+        except UnicodeDecodeError:
+            continue
+        if not _ACCEPT_ENCODING_TOKEN_PATTERN.fullmatch(coding):
+            continue
+
+        quality = 1.0
+        valid = True
+        for raw_parameter in parts[1:]:
+            raw_parameter = raw_parameter.strip(b" \t")
+            name, separator, raw_value = raw_parameter.partition(b"=")
+            if not separator or name.strip(b" \t").lower() != b"q":
+                valid = False
+                break
+            try:
+                value = raw_value.strip(b" \t").decode("ascii")
+            except UnicodeDecodeError:
+                valid = False
+                break
+            if not _ACCEPT_ENCODING_QVALUE_PATTERN.fullmatch(value):
+                valid = False
+                break
+            quality = float(value)
+        if not valid:
+            continue
+
+        if coding in qualities:
+            qualities[coding] = min(qualities[coding], quality)
+        else:
+            qualities[coding] = quality
+
+    return qualities
+
+
 @dataclass
 class DAVRequest:
     """Information from Request
@@ -523,6 +588,10 @@ class DAVRequest:
     @cached_property
     def accept_encoding(self) -> str:
         return _parse_header_accept_encoding(self.headers.get(b"accept-encoding"))
+
+    @cached_property
+    def accept_encoding_qualities(self) -> dict[str, float] | None:
+        return parse_accept_encoding(self.scope.get("headers", []))
 
     def __post_init__(self) -> None:
         self.method = DAVMethod(self.scope.get("method", "UNKNOWN"))

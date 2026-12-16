@@ -47,6 +47,7 @@ class ASGIFakeSend:
     status: int = 0
     headers: Iterable[tuple[bytes, bytes]] = tuple()
     trailers: bool = False
+    start_event: dict[str, Any] | None = None
 
     bodys: list[bytes]
     body_content_length: int = 0
@@ -63,7 +64,8 @@ class ASGIFakeSend:
             case "http.response.start":
                 self.status = event["status"]
                 self.headers = event["headers"]
-                self.trailers = event["trailers"]
+                self.start_event = dict(event)
+                self.trailers = bool(event.get("trailers", False))
 
             case "http.response.trailers":
                 self.headers = event["headers"]

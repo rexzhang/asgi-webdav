@@ -39,7 +39,7 @@
 # 前置检查（解释器矩阵 / oha / lima / Tachyon 权限）
 .venv/bin/python -m tools.perf preflight
 
-# 生成固定数据（4k.bin / 64m.bin / put-4k.bin / dir-{10,100,1000}）
+# 生成固定数据（含 4k/64m 文本、HTML 与不可压缩样本；按清单补齐缺失文件）
 .venv/bin/python -m tools.perf fixtures
 
 # 兼容性：pytest 全套 + 冒烟负载 + 环境采集
@@ -49,6 +49,12 @@
 .venv/bin/python -m tools.perf bench -p py315 -p py314
 .venv/bin/python -m tools.perf bench --quick            # 冒烟
 .venv/bin/python -m tools.perf bench --stall            # + asyncio 阻塞检测
+
+# 压缩专项（显式使用 stdlib driver；默认 9 项矩阵不变）
+.venv/bin/python -m tools.perf bench \
+  -w get-4k-text-gzip -w get-64m-text-gzip -w get-64m-text-identity \
+  -w get-4k-html-gzip -w get-1m-incompressible-gzip \
+  -w get-64m-bypass-identity -w propfind-1-1000-gzip --loadgen driver
 
 # 采样剖析（Tachyon run 模式，输出 collapsed/flamegraph/pstats）
 .venv/bin/python -m tools.perf profile -p py315 -w propfind-1-1000 --mode wall
@@ -84,6 +90,8 @@
 .venv/bin/python -m tools.perf report
 ```
 
+固定 fixture 清单：4k.bin、64m.bin、put-4k.bin、4k.txt、64m.txt、4k.html、1m-incompressible.txt 与 dir-{10,100,1000}。默认按清单逐项校验字节数和 SHA-256，只补齐/修复缺失或损坏的受管文件，不删除 /fs 下的运行期产物；`fixtures --recreate` 重建清单内文件并保留未知文件。
+
 `vm compat` / `vm bench` 的结果经 `limactl cp` 取回并入同一 run 目录（标签带 `-lima` 后缀），`--run-dir` 可把多腿结果合并到一次 run。
 
 ### `TOOLS_PERF_*` 环境变量（repo 根 `.env` > 进程环境 > 默认值）
@@ -91,7 +99,7 @@
 | 变量                                                      | 默认                                                 | 说明                                   |
 | --------------------------------------------------------- | ---------------------------------------------------- | -------------------------------------- |
 | `TOOLS_PERF_PYTHON_314 / 315 / 315T`                      | `.venv314/bin/python`、`.venv/bin/python`、空        | 解释器路径，空=跳过该腿                |
-| `TOOLS_PERF_LOADGEN`                                      | `auto`                                               | `oha`（brew 安装）或内置纯 stdlib 驱动 |
+| `TOOLS_PERF_LOADGEN`                                      | `auto`                                               | `oha`、`driver` 或自动；压缩专项固定 driver，显式 oha 会被拒绝 |
 | `TOOLS_PERF_DURATION / REPEATS / WARMUP`                  | `10 / 5 / 1`                                         | 统计参数                               |
 | `TOOLS_PERF_CONCURRENCIES`                                | `1,4,16`                                             | 并发档位                               |
 | `TOOLS_PERF_COOLDOWN`                                     | `2.0`                                                | 组合间隔秒                             |
@@ -109,10 +117,10 @@
 
 ```bash
 .venv/bin/python -m tools.perf run                                   # 完整战役，结束时自动另存 output 基线
-.venv/bin/python -m tools.perf compare output/perf/run-<时间戳> --fail-threshold 15
+.venv/bin/python -m tools.perf compare output/perf/run-<时间戳> --fail-threshold 0.15
 ```
 
-`compare` 单参数即对照库内 `current`；超过阈值的回归以非零码退出（CI 门禁预留）。
+`compare` 单参数即对照库内 `current`；阈值使用比例差的小数形式（`0.15` 表示 15%），只有 regressed 方向且超过阈值的行会以非零码退出（CI 门禁预留）；缺失指标显示 n/a 且不参与门禁。
 
 场景 B——对照本地命名基线，适合量化某次优化的前后收益：
 
@@ -170,7 +178,7 @@ macOS 上 brew 无 FT 构建且 FT+JIT 不构建，FT/FT+JIT 两腿只在 lima V
 
 ## 5. 版本发布完整性能测试流程
 
-完整性能测试 = **所有环境**（macOS host + lima VM）× **所有解释器**（host：py314、py315；VM：py315-lima、py315t-lima、py315tjit-lima、py315tjit-lima-nojit A/B 控制）× 全 workload（9 项）× 并发（1/4/16）× 5 次取中位。仅跑 host 腿不算完整测试。
+完整性能测试 = **所有环境**（macOS host + lima VM）× **所有解释器**（host：py314、py315；VM：py315-lima、py315t-lima、py315tjit-lima、py315tjit-lima-nojit A/B 控制）× 默认 workload（9 项）× 并发（1/4/16）× 5 次取中位；压缩专项 workload 是显式选择项，不计入默认 9 项。仅跑 host 腿不算完整测试。
 
 所有腿通过 `--run-dir` 合并进同一 run 目录；**严格串行执行**（lima VM 与宿主共享 CPU，并行互污）：
 
@@ -204,7 +212,7 @@ releases html 的图文由 `render_release_metric_svgs`（每解释器×变体�
 
 | 项 | 规则 |
 | --- | --- |
-| compare 高亮 | ±10% 外记 improved/regressed；`--fail-threshold` 供 CI 门 |
+| compare 高亮 | 比例差 ±0.10 外记 improved/regressed；`--fail-threshold` 使用小数（0.15=15%），仅 regressed 且超过阈值失败；n/a 不参与门禁 |
 | trend KPI 回退判定 | 比值 ≤ 0.95（rps） |
 | 结论优先级 | **宿主腿为准**（KPI 所在） |
 | lima FT 腿方差 | 共享 VM 跨日波动可达 ±50%，读路径均匀回退先疑环境，静默日重跑复核 |
@@ -232,11 +240,11 @@ releases html 的图文由 `render_release_metric_svgs`（每解释器×变体�
 - output 库基线只存轻量 JSON/md 工件（不含 raw 采样），完整数据保留在原 run 目录；`baseline save` 重名需 `--force`。
 - 名字解析 repo 优先：`compare --baseline current` 与 `baseline show current` 都指向库内基线，output 库同名条目被遮蔽（`baseline list` 以 origin 列区分两者）。
 - `baseline remove` 拒绝库内基线（删除是 git 操作）；`baseline plot` 趋势只统计 output 库（库内 current 本是某条 output 基线的副本，重复计点无意义）。
-- `compare` 按（interpreter, variant, workload, concurrency）四元组对齐；比对报告默认写入新一侧 run 目录（`compare-report.md` + `.json`），`--output` 可指定路径；`--fail-threshold` 超阈值以非零码退出。
+- `compare` 按（interpreter, variant, workload, concurrency）四元组对齐；比对报告默认写入新一侧 run 目录（`compare-report.md` + `.json`），`--output` 可指定路径；阈值使用比例差小数，只有 regressed 且超过 `--fail-threshold` 才以非零码退出，n/a 行不计入判定。
 
 ## 9. 指标与解读口径
 
-- 指标：RPS（吞吐）、p99 延迟、cpu_per_req（服务器每请求 CPU 秒，由 `ps` 读取子进程 CPU 时间差得出）。
+- 指标：RPS（吞吐）、p99 延迟、cpu_per_req（服务器每请求 CPU 秒，由 `ps` 读取子进程 CPU 时间差得出）；driver 另记录 first_byte_ms、first_body_ms、decodable_ms 与 mismatches。无成功样本、无响应体或解码器不可用时对应指标为 null，摘要与 compare 显示 n/a。
 - 统计：每个组合先跑 1 次预热（丢弃），再跑 N 次重复（默认 5），取 median；MAD/median > 5% 在 summary 标记 `unstable`；组合之间强制 cooldown（默认 2s）。
 - 解读规则：
     - 以 median 为准；`unstable` 标记的样本不要用来下结论（增大 repeat 重测）。

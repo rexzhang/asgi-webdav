@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum, IntEnum, StrEnum, auto
 from functools import cache, cached_property
 from time import time
-from typing import Any, TypeAlias
+from typing import Any, Protocol, TypeAlias
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -664,11 +664,35 @@ class DAVResponseContentType(Enum):
 DAVResponseBodyGenerator: TypeAlias = AsyncGenerator[tuple[bytes, bool], None]
 
 
+class DAVResponseBodyStream(Protocol):
+    def __aiter__(self) -> AsyncIterator[tuple[bytes, bool]]: ...
+
+    def __anext__(self) -> Awaitable[tuple[bytes, bool]]: ...
+
+    def aclose(self) -> Awaitable[None]: ...
+
+
+class DAVResponseContentEncoding(Enum):
+    IDENTITY = "identity"
+    ZSTD = "zstd"
+    DEFLATE = "deflate"
+    GZIP = "gzip"
+
+
 class DAVSenderName(DAVLowerEnumAbc):
     RAW = auto()
     ZSTD = auto()
     DEFLATE = auto()
     GZIP = auto()
+
+
+COMPRESSION_SYNC_MAX_SIZE = RESPONSE_DATA_BLOCK_SIZE
+COMPRESSION_WORKER_BATCH_SIZE = 256 * 1024
+COMPRESSION_WORKER_FIRST_BATCH_SIZE = RESPONSE_DATA_BLOCK_SIZE
+COMPRESSION_ONE_SHOT_MAX_SIZE = 256 * 1024
+COMPRESSION_OUTPUT_SEND_SIZE = 32 * 1024
+COMPRESSION_OUTPUT_MAX_INPUT = 256 * 1024
+COMPRESSION_WORKER_COUNT_MAX = 64
 
 
 # Response|Compression ---

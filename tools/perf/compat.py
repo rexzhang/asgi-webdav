@@ -81,6 +81,7 @@ def compat_smoke(
                 "/fs/dir-100",
                 body=PROPFIND_ALLPROP_BODY,
                 content_type="application/xml",
+                headers=(("Depth", "1"),),
             ),
             # free-threading stress: concurrent writes into one file path
             Workload(

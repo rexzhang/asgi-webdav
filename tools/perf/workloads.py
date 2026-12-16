@@ -25,6 +25,11 @@ class Workload:
     content_type: str | None = None
     count_mode: int | None = None  # when set, run -n instead of -z
     headers: tuple[tuple[str, str], ...] = ()
+    accept_encoding: str | None = None
+    expected_status: int | None = None
+    expected_content_encoding: str | None = None
+    decode_probe_every: int = 0
+    driver_only: bool = False
 
 
 WORKLOAD_TABLE: dict[str, Workload] = {
@@ -92,6 +97,81 @@ WORKLOAD_TABLE: dict[str, Workload] = {
             "copy-4k",
             "COPY",
             "/fs/4k.bin",
+        ),
+        Workload(
+            "get-4k-text-gzip",
+            "GET",
+            "/fs/4k.txt",
+            accept_encoding="gzip",
+            expected_status=200,
+            expected_content_encoding="gzip",
+            decode_probe_every=5,
+            driver_only=True,
+        ),
+        Workload(
+            "get-64m-text-gzip",
+            "GET",
+            "/fs/64m.txt",
+            count_mode=10,
+            accept_encoding="gzip",
+            expected_status=200,
+            expected_content_encoding="gzip",
+            decode_probe_every=10,
+            driver_only=True,
+        ),
+        Workload(
+            "get-64m-text-identity",
+            "GET",
+            "/fs/64m.txt",
+            count_mode=10,
+            accept_encoding="identity",
+            expected_status=200,
+            expected_content_encoding="identity",
+            driver_only=True,
+        ),
+        Workload(
+            "get-4k-html-gzip",
+            "GET",
+            "/fs/4k.html",
+            accept_encoding="gzip",
+            expected_status=200,
+            expected_content_encoding="gzip",
+            decode_probe_every=5,
+            driver_only=True,
+        ),
+        Workload(
+            "get-1m-incompressible-gzip",
+            "GET",
+            "/fs/1m-incompressible.txt",
+            count_mode=50,
+            accept_encoding="gzip",
+            expected_status=200,
+            expected_content_encoding="gzip",
+            decode_probe_every=10,
+            driver_only=True,
+        ),
+        Workload(
+            "get-64m-bypass-identity",
+            "GET",
+            "/fs/64m.bin",
+            count_mode=10,
+            accept_encoding="gzip",
+            expected_status=200,
+            expected_content_encoding="identity",
+            driver_only=True,
+        ),
+        Workload(
+            "propfind-1-1000-gzip",
+            "PROPFIND",
+            "/fs/dir-1000",
+            body=PROPFIND_ALLPROP_BODY,
+            content_type="application/xml",
+            headers=(("Depth", "1"),),
+            accept_encoding="gzip",
+            expected_status=200,
+            expected_content_encoding="gzip",
+            decode_probe_every=10,
+            driver_only=True,
         ),
     )
 }

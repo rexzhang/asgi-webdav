@@ -13,7 +13,7 @@ from asgi_webdav.config import Config, generate_config_from_dict
 from asgi_webdav.constants import AppEntryParameters, DevMode
 from asgi_webdav.exceptions import DAVExceptionProviderInitFailed
 from asgi_webdav.middleware.cors import ASGIMiddlewareCORS
-from asgi_webdav.response import DAVResponse
+from asgi_webdav.response import CompressionLifespanWrapper, DAVResponse
 from asgi_webdav.server import DAVApp, convert_aep_to_uvicorn_kwargs, get_asgi_app
 from asgi_webdav.template import _BUNDLED_TEMPLATES_DIR
 
@@ -206,6 +206,8 @@ def test_get_asgi_app_from_config_file(clean_env: None, tmp_path: Path) -> None:
     aep = AppEntryParameters(config_file=str(config_file))
     app: Any = get_asgi_app(aep=aep)
 
+    assert isinstance(app, CompressionLifespanWrapper)
+    app = app.app
     assert isinstance(app, ASGIMiddlewareStaticFile)
     assert isinstance(app.app, DAVApp)
     assert app.app.config.provider_mapping[0].prefix == "/"
@@ -216,6 +218,8 @@ def test_get_asgi_app_from_missing_config_file(clean_env: None, tmp_path: Path) 
     app: Any = get_asgi_app(aep=aep)
 
     # the config file can not be loaded => fall back to the default config
+    assert isinstance(app, CompressionLifespanWrapper)
+    app = app.app
     assert isinstance(app, ASGIMiddlewareStaticFile)
     assert isinstance(app.app, DAVApp)
 
@@ -223,6 +227,8 @@ def test_get_asgi_app_from_missing_config_file(clean_env: None, tmp_path: Path) 
 def test_get_asgi_app_default_config(clean_env: None) -> None:
     app: Any = get_asgi_app(aep=AppEntryParameters())
 
+    assert isinstance(app, CompressionLifespanWrapper)
+    app = app.app
     assert isinstance(app, ASGIMiddlewareStaticFile)
     assert isinstance(app.app, DAVApp)
 
@@ -240,6 +246,8 @@ def test_get_asgi_app_with_template_dir(clean_env: None, tmp_path: Path) -> None
         },
     )
 
+    assert isinstance(app, CompressionLifespanWrapper)
+    app = app.app
     assert isinstance(app, ASGIMiddlewareStaticFile)
     assert isinstance(app.app, DAVApp)
     assert app.app.template_loader.static_root_paths == [
@@ -263,6 +271,8 @@ def test_get_asgi_app_empty_template_dir_never_exposes_cwd(
         },
     )
 
+    assert isinstance(app, CompressionLifespanWrapper)
+    app = app.app
     assert isinstance(app, ASGIMiddlewareStaticFile)
     assert isinstance(app.app, DAVApp)
     assert app.app.template_loader.static_root_paths == [_BUNDLED_TEMPLATES_DIR]
@@ -286,6 +296,8 @@ def test_get_asgi_app_invalid_template_fallback_uses_bundled(
         },
     )
 
+    assert isinstance(app, CompressionLifespanWrapper)
+    app = app.app
     assert isinstance(app, ASGIMiddlewareStaticFile)
     assert isinstance(app.app, DAVApp)
     assert app.app.template_loader.static_root_paths == [_BUNDLED_TEMPLATES_DIR]
@@ -356,6 +368,8 @@ def test_get_asgi_app_invalid_failure_policy_from_env_exits(
 def test_get_asgi_app_with_config_obj(clean_env: None) -> None:
     app: Any = get_asgi_app(aep=AppEntryParameters(), config_obj=CONFIG_OBJECT)
 
+    assert isinstance(app, CompressionLifespanWrapper)
+    app = app.app
     assert isinstance(app, ASGIMiddlewareStaticFile)
     assert isinstance(app.app, DAVApp)
     assert app.app.config.provider_mapping[0].prefix == "/"
@@ -365,6 +379,8 @@ def test_get_asgi_app_with_cors(clean_env: None) -> None:
     config_obj = CONFIG_OBJECT | {"cors": {"enable": True}}
     app: Any = get_asgi_app(aep=AppEntryParameters(), config_obj=config_obj)
 
+    assert isinstance(app, CompressionLifespanWrapper)
+    app = app.app
     assert isinstance(app, ASGIMiddlewareCORS)
     assert isinstance(app.app, ASGIMiddlewareStaticFile)
     assert isinstance(app.app.app, DAVApp)
@@ -381,6 +397,8 @@ def test_get_asgi_app_with_sentry(clean_env: None, mocker: MockerFixture) -> Non
 
     init_mock.assert_called_once()
     assert init_mock.call_args.kwargs["dsn"] == "https://public@example.com/1"
+    assert isinstance(app, CompressionLifespanWrapper)
+    app = app.app
     assert isinstance(app, SentryAsgiMiddleware)
 
 
@@ -394,6 +412,8 @@ def test_get_asgi_app_sentry_import_error(
     app: Any = get_asgi_app(aep=AppEntryParameters(), config_obj=config_obj)
 
     # the import failure is swallowed, the app keeps working without sentry
+    assert isinstance(app, CompressionLifespanWrapper)
+    app = app.app
     assert isinstance(app, ASGIMiddlewareStaticFile)
     assert isinstance(app.app, DAVApp)
 
@@ -412,7 +432,7 @@ def test_convert_aep_to_uvicorn_kwargs_dev_mode() -> None:
     assert kwargs["host"] == "127.0.0.1"
     assert kwargs["port"] == 8888
     assert kwargs["use_colors"] is True
-    assert kwargs["lifespan"] == "off"
+    assert kwargs["lifespan"] == "auto"
     assert kwargs["log_level"] == "warning"
     assert kwargs["access_log"] is False
     assert kwargs["forwarded_allow_ips"] == "*"
@@ -429,8 +449,9 @@ def test_convert_aep_to_uvicorn_kwargs_production(clean_env: None) -> None:
     assert kwargs["host"] == "0.0.0.0"
     assert kwargs["port"] == 8000
     assert kwargs["use_colors"] is True
-    assert kwargs["lifespan"] == "off"
+    assert kwargs["lifespan"] == "auto"
     assert kwargs["log_level"] == "warning"
     assert kwargs["access_log"] is False
     assert kwargs["forwarded_allow_ips"] == "*"
-    assert isinstance(kwargs["app"], ASGIMiddlewareStaticFile)
+    assert isinstance(kwargs["app"], CompressionLifespanWrapper)
+    assert isinstance(kwargs["app"].app, ASGIMiddlewareStaticFile)

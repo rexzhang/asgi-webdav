@@ -16,6 +16,7 @@ from asgi_webdav.helpers import (
     is_browser_user_agent,
     receive_all_data_in_one_call,
 )
+from asgi_webdav.response.common import merge_vary_value
 
 from .kits.common import (
     CLIENT_UA_CHROME,
@@ -189,3 +190,13 @@ def test_get_str_from_first_brackets() -> None:
 
     # cannot found
     assert get_str_from_first_brackets("a<bc", "<", ">") is None
+
+
+def test_merge_vary_value_dedupes_and_handles_empty() -> None:
+    assert merge_vary_value(None, b"Accept-Encoding") == b"Accept-Encoding"
+    assert merge_vary_value(b"", b"Accept-Encoding") == b"Accept-Encoding"
+    assert merge_vary_value(b"  , ", b"Accept-Encoding") == b"Accept-Encoding"
+    original = b"Origin, accept-encoding"
+    assert merge_vary_value(original, b"Accept-Encoding") == original
+    assert merge_vary_value(b"*", b"Origin") == b"*"
+    assert merge_vary_value(b"Origin", b"Accept-Encoding") == b"Origin, Accept-Encoding"

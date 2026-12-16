@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.perf.baseline import baselines_root
+from tools.perf.comparison import classify_ratio
 from tools.perf.settings import Settings
 from tools.perf.trend import (
     REPORT_CSS,
@@ -54,10 +55,6 @@ def _latest_baseline_meta(settings: Settings) -> dict[str, Any]:
         if stamp > best[0]:
             best = (stamp, meta)
     return best[1]
-
-
-_RATIO_IMPROVED = 1.05
-_RATIO_REGRESSED = 0.95
 
 
 @dataclass(frozen=True)
@@ -139,22 +136,19 @@ KPI_SPECS: tuple[KpiSpec, ...] = (
 _STATUS_TEXT = {"improved": "提升", "regressed": "回退", "flat": "持平", "na": "无数据"}
 
 
-def _fmt_value(metric: str, value: float) -> str:
+def _fmt_value(metric: str, value: float | None) -> str:
+    if value is None:
+        return "n/a"
     return f"{value:.1f}" if metric == "rps" else f"{value:.2f}"
 
 
-def _ratio_status(ratio: float, lower_is_better: bool) -> str:
-    improved = (
-        ratio <= _RATIO_REGRESSED if lower_is_better else ratio >= _RATIO_IMPROVED
-    )
-    regressed = (
-        ratio >= _RATIO_IMPROVED if lower_is_better else ratio <= _RATIO_REGRESSED
-    )
-    if improved:
-        return "improved"
-    if regressed:
-        return "regressed"
-    return "flat"
+def _ratio_status(ratio: float, metric: str) -> str:
+    return classify_ratio(
+        metric,
+        ratio,
+        highlight_threshold=0.05,
+        fail_threshold=None,
+    ).verdict
 
 
 def collect_kpis(views: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -179,11 +173,7 @@ def collect_kpis(views: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
                 tile["first"] = _fmt_value(metric, first)
                 tile["last"] = _fmt_value(metric, last)
                 tile["ratio"] = None if ratio is None else f"{ratio:.2f}x"
-                tile["status"] = (
-                    "na"
-                    if ratio is None
-                    else _ratio_status(ratio, spec.lower_is_better)
-                )
+                tile["status"] = "na" if ratio is None else _ratio_status(ratio, metric)
         kpis.append(tile)
     return kpis
 

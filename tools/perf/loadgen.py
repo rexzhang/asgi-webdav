@@ -14,7 +14,9 @@ from tools.perf.settings import PROBE_TIMEOUT, Settings, scrub_child_env
 from tools.perf.workloads import Workload
 
 
-def _json_get(data: dict[str, Any], *keys: str, default: float = 0.0) -> float:
+def _json_get(
+    data: dict[str, Any], *keys: str, default: float | None = None
+) -> float | None:
     for key in keys:
         if key in data:
             try:
@@ -22,6 +24,10 @@ def _json_get(data: dict[str, Any], *keys: str, default: float = 0.0) -> float:
             except (TypeError, ValueError):
                 continue
     return default
+
+
+def _ms_from_seconds(value: float | None) -> float | None:
+    return None if value is None else value * 1000.0
 
 
 def normalize_loadgen_output(raw: dict[str, Any], loadgen: str) -> dict[str, Any]:
@@ -38,21 +44,23 @@ def normalize_loadgen_output(raw: dict[str, Any], loadgen: str) -> dict[str, Any
         # oha 1.16 has no request count field: derive it from the status
         # distribution, falling back to rps * duration
         total_requests = sum(int(v) for v in status.values() if str(v).isdigit())
+        requests_per_sec = _json_get(summary, "requestsPerSec", default=0.0) or 0.0
+        total_duration = _json_get(summary, "total", default=0.0) or 0.0
         if total_requests == 0:
-            total_requests = int(
-                _json_get(summary, "requestsPerSec") * _json_get(summary, "total")
-            )
+            total_requests = int(requests_per_sec * total_duration)
         success_rate = _json_get(summary, "successRate", default=1.0)
+        if success_rate is None:
+            success_rate = 1.0
         errors_total = int(round(total_requests * (1.0 - min(1.0, success_rate))))
         # oha reports latencies in seconds; we standardize on milliseconds
         return {
             "loadgen": "oha",
             "requests": total_requests,
             "errors": max(errors_total, errors_4xx_up),
-            "rps": _json_get(summary, "requestsPerSec"),
-            "lat_ms_p50": _json_get(percentiles, "p50") * 1000.0,
-            "lat_ms_p99": _json_get(percentiles, "p99") * 1000.0,
-            "duration": _json_get(summary, "total"),
+            "rps": requests_per_sec,
+            "lat_ms_p50": _ms_from_seconds(_json_get(percentiles, "p50")),
+            "lat_ms_p99": _ms_from_seconds(_json_get(percentiles, "p99")),
+            "duration": total_duration,
             "status_counts": {str(k): int(v) for k, v in status.items()},
             "raw": raw,
         }
@@ -93,6 +101,14 @@ def run_driver_load(
         argv += ["--duration", f"{duration}"]
     if workload.body is not None:
         argv += ["--body", workload.body]
+    if workload.accept_encoding is not None:
+        argv += ["--accept-encoding", workload.accept_encoding]
+    if workload.expected_status is not None:
+        argv += ["--expect-status", str(workload.expected_status)]
+    if workload.expected_content_encoding is not None:
+        argv += ["--expect-content-encoding", workload.expected_content_encoding]
+    if workload.decode_probe_every > 0:
+        argv += ["--decode-probe-every", str(workload.decode_probe_every)]
     for key, value in (*workload.headers, *extra_headers):
         argv += ["--header", f"{key}: {value}"]
     result = run_argv(
@@ -147,6 +163,23 @@ def run_oha_load(
         msg = f"oha output not JSON: {e}: {result.stdout[:200]}"
         raise ToolError(msg) from None
     return normalize_loadgen_output(data, "oha")
+
+
+def explicit_loadgen_selection(settings: Settings, requested: str) -> str:
+    if requested != "auto":
+        return requested
+    return settings.loadgen
+
+
+def validate_driver_only_loadgen(
+    settings: Settings, requested: str, workloads: Sequence[Workload]
+) -> None:
+    explicit = explicit_loadgen_selection(settings, requested)
+    if explicit == "oha" and any(workload.driver_only for workload in workloads):
+        raise ToolError(
+            "compression workloads require the stdlib driver; "
+            "do not select oha explicitly"
+        )
 
 
 def resolve_loadgen(settings: Settings, requested: str) -> str:

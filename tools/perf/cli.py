@@ -30,9 +30,13 @@ from tools.perf.baseline import (
 )
 from tools.perf.bench import (
     BenchContext,
-    BenchSample,
     run_bench_for_interpreter,
     run_stall_detection,
+)
+from tools.perf.comparison import (
+    compare_values,
+    format_ratio,
+    metric_value,
 )
 from tools.perf.compat import (
     collect_compat_entries,
@@ -42,7 +46,10 @@ from tools.perf.compat import (
 )
 from tools.perf.fixtures import ensure_fixtures
 from tools.perf.interpreters import Interpreter, discover_interpreters
-from tools.perf.loadgen import resolve_loadgen
+from tools.perf.loadgen import (
+    resolve_loadgen,
+    validate_driver_only_loadgen,
+)
 from tools.perf.profile import run_profile
 from tools.perf.py_versions import (
     PyVersionsInputs,
@@ -162,6 +169,14 @@ def bench(
 ) -> None:
     """Run the HTTP throughput matrix."""
     settings = Settings.load()
+    chosen_names = workload_names or (QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS)
+    the_workloads: list[Workload] = []
+    for name in chosen_names:
+        workload = WORKLOAD_TABLE.get(name)
+        if workload is None:
+            raise ToolError(f"unknown workload {name!r}")
+        the_workloads.append(workload)
+    validate_driver_only_loadgen(settings, loadgen, the_workloads)
     ensure_fixtures(settings.fixtures_dir)
     the_run_dir = create_run_dir(settings, run_dir)
     the_run_dir.mkdir(parents=True, exist_ok=True)
@@ -172,13 +187,6 @@ def bench(
     the_warmup = 0 if quick else settings.warmup
     the_concs = concs or ((1,) if quick else settings.concurrencies)
     the_variants = variants or ("base",)
-    chosen_names = workload_names or (QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS)
-    the_workloads: list[Workload] = []
-    for name in chosen_names:
-        workload = WORKLOAD_TABLE.get(name)
-        if workload is None:
-            raise ToolError(f"unknown workload {name!r}")
-        the_workloads.append(workload)
     the_labels = labels or ("py314", "py315")
     interpreters = discover_interpreters(settings, the_labels)
     loadgen_resolved = resolve_loadgen(settings, loadgen)
@@ -407,14 +415,24 @@ def inproc(
 @click.option(
     "--metric", type=click.Choice(["rps", "p99", "cpu_per_req"]), default="rps"
 )
-@click.option("--highlight-threshold", type=float, default=0.10)
+@click.option(
+    "--highlight-threshold",
+    type=float,
+    default=0.10,
+    help="fractional ratio difference (0.10 = 10%)",
+)
 @click.option(
     "--format",
     "output_format",
     type=click.Choice(["markdown", "json"]),
     default="markdown",
 )
-@click.option("--fail-threshold", type=float, default=None)
+@click.option(
+    "--fail-threshold",
+    type=float,
+    default=None,
+    help="fractional regression ratio difference that fails CI (0.15 = 15%)",
+)
 @click.option(
     "--baseline",
     "baseline_name",
@@ -482,19 +500,17 @@ def compare(
             "no shared result keys between the two runs; nothing to compare"
         )
 
-    def metric_value(sample: BenchSample) -> float:
-        if metric == "rps":
-            return sample.rps
-        if metric == "p99":
-            return sample.lat_ms_p99
-        requests = sample.requests or 1
-        return sample.server_cpu_s / requests * 1000.0
-
     rows: list[dict[str, Any]] = []
     for key in shared:
-        value_a = metric_value(samples_a[key])
-        value_b = metric_value(samples_b[key])
-        ratio = value_b / value_a if value_a else 0.0
+        value_a = metric_value(samples_a[key], metric)
+        value_b = metric_value(samples_b[key], metric)
+        comparison = compare_values(
+            metric,
+            value_a,
+            value_b,
+            highlight_threshold=highlight_threshold,
+            fail_threshold=fail_threshold,
+        )
         rows.append(
             {
                 "key": {
@@ -503,9 +519,11 @@ def compare(
                     "workload": key[2],
                     "concurrency": key[3],
                 },
-                "a": round(value_a, 3),
-                "b": round(value_b, 3),
-                "ratio_b_over_a": round(ratio, 4),
+                "a": None if value_a is None else round(value_a, 3),
+                "b": None if value_b is None else round(value_b, 3),
+                "ratio_b_over_a": (
+                    None if comparison.ratio is None else round(comparison.ratio, 4)
+                ),
             }
         )
     report = build_compare_report(
@@ -537,19 +555,7 @@ def compare(
         )
         click.echo(f"report written: {path_b / 'compare-report.md'}")
 
-    # the fail gate is direction-aware: a big IMPROVEMENT must not fail CI
-    improves_with_higher = {"rps": True, "p99": False, "cpu_per_req": False}[metric]
-    exceeded = False
-    for row in rows:
-        row["verdict"] = "flat"
-        ratio = row["ratio_b_over_a"]
-        if abs(ratio - 1.0) > highlight_threshold:
-            row["verdict"] = (
-                "improved" if (ratio > 1.0) == improves_with_higher else "regressed"
-            )
-        if fail_threshold is not None and row["verdict"] == "regressed":
-            exceeded = True
-            row["verdict"] += " FAIL"
+    exceeded = any(bool(row.get("fail")) for row in rows)
 
     if output_format == "json":
         click.echo(json.dumps(report, indent=2))
@@ -558,16 +564,28 @@ def compare(
         click.echo("|---|---:|---:|---:|---|")
         for row in rows:
             ratio = row["ratio_b_over_a"]
-            flag = " (diff)" if row["verdict"] != "flat" else ""
+            verdict = str(row["verdict"])
+            if row.get("fail"):
+                verdict = f"{verdict} FAIL"
+            flag = " (diff)" if str(row["verdict"]) in {"improved", "regressed"} else ""
             key_info = row["key"]
             name = (
                 f"{key_info['interpreter']}/{key_info['variant']}/"
                 f"{key_info['workload']}/c{key_info['concurrency']}"
             )
-            verdict = row["verdict"]
+            a_text = "n/a" if row.get("a") is None else str(row["a"])
+            b_text = "n/a" if row.get("b") is None else str(row["b"])
             click.echo(
-                f"| {name} | {row['a']} | {row['b']} | {ratio} | {verdict}{flag} |"
+                f"| {name} | {a_text} | {b_text} | {format_ratio(ratio)} "
+                f"| {verdict}{flag} |"
             )
+        summary = report["summary"]
+        click.echo(
+            f"\nsummary: {summary['improved']} improved, "
+            f"{summary['regressed']} regressed, {summary['flat']} flat, "
+            f"{summary['not_comparable']} n/a "
+            f"(of {summary['shared_keys']} shared keys)"
+        )
         click.echo(
             "\ncompare across runs is only meaningful with identical load "
             "and machine state"

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from asgi_webdav.constants import (
     DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
-    DAVResponseBodyGenerator,
+    DAVResponseBodyStream,
 )
 
 CLIENT_UA_FIREFOX = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:107.0) Gecko/20100101 Firefox/107.0"
@@ -21,7 +21,7 @@ def get_bytes(length: int = DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH) -> bytes
 
 
 async def get_all_data_from_response_body_generator(
-    body_generator: DAVResponseBodyGenerator,
+    body_generator: DAVResponseBodyStream,
 ) -> bytes:
     result = b""
     async for data, more_body in body_generator:

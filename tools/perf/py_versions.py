@@ -41,14 +41,19 @@ from typing import Any
 from tools.common.env import REPO_ROOT
 from tools.perf.baseline import REPO_BASELINE_NAME, repo_baselines_root
 from tools.perf.bench import BenchSample
+from tools.perf.comparison import (
+    METRIC_IMPROVES_WITH_HIGHER,
+    classify_ratio,
+    format_ratio,
+    metric_value,
+    optional_float,
+)
 from tools.perf.report import identity_from_meta
 from tools.perf.summary import load_summary
 from tools.perf.trend import (
-    METRIC_IMPROVES_WITH_HIGHER,
     METRIC_LABEL,
     PALETTE,
     REPORT_CSS,
-    metric_value,
 )
 from tools.perf.workloads import DEFAULT_WORKLOADS
 
@@ -129,8 +134,10 @@ class MicroBench:
     new_us: float
 
     @property
-    def ratio(self) -> float:
-        return self.new_us / self.old_us if self.old_us else 0.0
+    def ratio(self) -> float | None:
+        if not self.old_us:
+            return None
+        return self.new_us / self.old_us
 
 
 @dataclass(frozen=True)
@@ -168,7 +175,9 @@ class VersionsData:
 # metric helpers
 
 
-def _fmt_value(metric: str, value: float) -> str:
+def _fmt_value(metric: str, value: float | None) -> str:
+    if value is None:
+        return "n/a"
     if metric == "rps":
         return f"{value:.1f}"
     if metric == "p99":
@@ -184,14 +193,25 @@ def _fmt_tick(value: float) -> str:
     return f"{value:.2f}"
 
 
-def _pair_ratio(pair: PairRow, metric: str) -> float:
+def _safe_ratio(old: float | None, new: float | None) -> float | None:
+    if old is None or new is None or old == 0:
+        return None
+    return new / old
+
+
+def _pair_ratio(pair: PairRow, metric: str) -> float | None:
     old = metric_value(pair.old, metric)
-    return metric_value(pair.new, metric) / old if old else 0.0
+    new = metric_value(pair.new, metric)
+    return _safe_ratio(old, new)
 
 
 def _headline(data: VersionsData, metric: str) -> str:
     """One-line 3.14-gil vs 3.15-gil aggregate for the version axis."""
-    ratios = [_pair_ratio(p, metric) for p in data.pairs.values()]
+    ratios = [
+        ratio
+        for pair in data.pairs.values()
+        if (ratio := _pair_ratio(pair, metric)) is not None
+    ]
     if not ratios:
         return ""
     median = statistics.median(ratios)
@@ -203,6 +223,14 @@ def _headline(data: VersionsData, metric: str) -> str:
         f"median 3.15/3.14 = {median:.3f} — {better}/{len(ratios)} cells better "
         f"on 3.15, {len(ratios) - better} worse"
     )
+
+
+def _micro_ratios(micro: MicroData) -> list[float]:
+    ratios: list[float] = []
+    for bench in micro.benches:
+        if bench.ratio is not None:
+            ratios.append(bench.ratio)
+    return ratios
 
 
 # ---------------------------------------------------------------------------
@@ -507,7 +535,7 @@ def _draw_grid(
     bar_w: int,
     gap: int,
     value_fmt: Callable[[float], str],
-    values_of: Callable[[str, int], list[tuple[float, bool]] | None],
+    values_of: Callable[[str, int], list[tuple[float | None, bool]] | None],
     annotate_of: Callable[[str, int], str] | None,
 ) -> float:
     """rows x cols grouped-bar grid (trend.py geometry); returns legend y."""
@@ -523,7 +551,8 @@ def _draw_grid(
         panel_max = 0.0
         for c in concs:
             for value, _ in values_of(workload, c) or []:
-                panel_max = max(panel_max, value)
+                if value is not None and value > panel_max:
+                    panel_max = value
         panel_max = panel_max * 1.15 if panel_max > 0 else 1.0
 
         parts.append(_text(left, top - 8, workload, weight="bold"))
@@ -563,21 +592,22 @@ def _draw_grid(
                     )
                 )
                 continue
-            y_tops = [
-                bottom - value / panel_max * (bottom - top) for value, _ in values
-            ]
+            y_tops: list[float] = []
             x = center - total_w / 2
-            for (value, unstable), (name, color), y_top in zip(values, series, y_tops):
-                path = _bar_path(x, y_top, bottom, bar_w)
-                suffix = " (unstable)" if unstable else ""
-                parts.append(
-                    f'<path d="{path}" fill="{color}"><title>'
-                    f"{_esc(name)} c{c} — {value_fmt(value)}{_esc(suffix)}"
-                    "</title></path>"
-                )
+            for (value, unstable), (name, color) in zip(values, series):
+                if value is not None:
+                    y_top = bottom - value / panel_max * (bottom - top)
+                    y_tops.append(y_top)
+                    path = _bar_path(x, y_top, bottom, bar_w)
+                    suffix = " (unstable)" if unstable else ""
+                    parts.append(
+                        f'<path d="{path}" fill="{color}"><title>'
+                        f"{_esc(name)} c{c} — {value_fmt(value)}{_esc(suffix)}"
+                        "</title></path>"
+                    )
                 x += bar_w + gap
             if annotate_of is not None:
-                tallest = min(y_tops)
+                tallest = min(y_tops) if y_tops else (top + bottom) / 2
                 parts.append(
                     _text(
                         center,
@@ -637,7 +667,7 @@ def render_metric_svg(data: VersionsData, metric: str) -> str:
         f"(CPython {data.new_flavor.version}) · {_headline(data, metric)}",
     )
 
-    def a_values(w: str, c: int) -> list[tuple[float, bool]] | None:
+    def a_values(w: str, c: int) -> list[tuple[float | None, bool]] | None:
         pair = data.pairs.get((w, c))
         if pair is None:
             return None
@@ -650,6 +680,8 @@ def render_metric_svg(data: VersionsData, metric: str) -> str:
         pair = data.pairs[(w, c)]
         ratio = _pair_ratio(pair, metric)
         mark = UNSTABLE_MARK if pair.old.unstable or pair.new.unstable else ""
+        if ratio is None:
+            return f"n/a{mark}"
         return f"{(ratio - 1.0) * 100.0:+.1f}%{mark}"
 
     cursor = _draw_grid(
@@ -683,7 +715,7 @@ def render_metric_svg(data: VersionsData, metric: str) -> str:
         "planes are never compared cross-OS",
     )
 
-    def b_values(w: str, c: int) -> list[tuple[float, bool]] | None:
+    def b_values(w: str, c: int) -> list[tuple[float | None, bool]] | None:
         cell = data.lima.get((w, c))
         if cell is None or any(label not in cell for label, _ in LIMA_FLAVORS):
             return None
@@ -778,17 +810,22 @@ def render_release_metric_svgs(report: dict[str, Any]) -> list[tuple[str, str]]:
 
         def values_of(
             w: str, c: int, cells: dict[tuple[str, int], dict[str, Any]] = cells
-        ) -> list[tuple[float, bool]] | None:
+        ) -> list[tuple[float | None, bool]] | None:
             row = cells.get((w, c))
             if row is None:
                 return None
-            return [(float(row["a"]), False), (float(row["b"]), False)]
+            return [
+                (optional_float(row.get("a")), False),
+                (optional_float(row.get("b")), False),
+            ]
 
         def annotate_of(
             w: str, c: int, cells: dict[tuple[str, int], dict[str, Any]] = cells
         ) -> str:
-            row = cells[(w, c)]
-            return f"{(row['ratio_b_over_a'] - 1.0) * 100.0:+.1f}%"
+            ratio = optional_float(cells[(w, c)].get("ratio_b_over_a"))
+            if ratio is None:
+                return "n/a"
+            return f"{(ratio - 1.0) * 100.0:+.1f}%"
 
         top0 = _section_header(
             parts,
@@ -867,9 +904,15 @@ def render_micro_svg(data: VersionsData) -> str:
     x1 = float(COLS * PANEL_W + MARGIN_L - 90)
     bars_top = 52.0
     pitch, bar_h = 26.0, 16.0
-    benches = sorted(micro.benches, key=lambda b: b.ratio, reverse=True)
-
-    ratios = [b.ratio for b in benches] or [1.0]
+    benches = sorted(
+        (b for b in micro.benches if b.ratio is not None),
+        key=lambda b: b.ratio if b.ratio is not None else 0.0,
+        reverse=True,
+    )
+    ratios = [r for r in _micro_ratios(micro)]
+    if not ratios:
+        parts.append(_text(MARGIN_L, 60, "micro ratios unavailable (n/a)", fill=INK_2))
+        return _svg_doc(parts, 76)
     lo = min(min(ratios), 1.0) - 0.02
     hi = max(max(ratios), 1.0) + 0.02
 
@@ -878,11 +921,14 @@ def render_micro_svg(data: VersionsData) -> str:
 
     bottom = bars_top + len(benches) * pitch
     for i, bench in enumerate(benches):
+        ratio = bench.ratio
+        if ratio is None:
+            continue
         y = bars_top + i * pitch
         parts.append(_text(label_right, y + bar_h - 4, bench.name, anchor="end"))
         xp = x_of(1.0)
-        xr = x_of(bench.ratio)
-        if bench.ratio < 1.0:
+        xr = x_of(ratio)
+        if ratio < 1.0:
             path = _hbar_path(xr, xp, y, bar_h, round_right=False)
             color, tip_x, tip_anchor = COLOR_FASTER, xr - 6, "end"
         else:
@@ -891,11 +937,9 @@ def render_micro_svg(data: VersionsData) -> str:
         parts.append(
             f'<path d="{path}" fill="{color}"><title>{_esc(bench.name)} — '
             f"py314 {bench.old_us:.3f}us -&gt; py315 {bench.new_us:.3f}us "
-            f"({bench.ratio:.3f}x)</title></path>"
+            f"({ratio:.3f}x)</title></path>"
         )
-        parts.append(
-            _text(tip_x, y + bar_h - 4, f"{bench.ratio:.2f}x", anchor=tip_anchor)
-        )
+        parts.append(_text(tip_x, y + bar_h - 4, f"{ratio:.2f}x", anchor=tip_anchor))
 
     xp = x_of(1.0)
     parts.append(
@@ -927,7 +971,11 @@ def render_html(data: VersionsData, sections: list[tuple[str, str, str]]) -> str
     medians, and every chart inside a figure.plate."""
 
     def _median_ratio(metric: str) -> float | None:
-        ratios = sorted(_pair_ratio(pair, metric) for pair in data.pairs.values())
+        ratios = sorted(
+            ratio
+            for pair in data.pairs.values()
+            if (ratio := _pair_ratio(pair, metric)) is not None
+        )
         return ratios[len(ratios) // 2] if ratios else None
 
     tiles = ""
@@ -938,11 +986,12 @@ def render_html(data: VersionsData, sections: list[tuple[str, str, str]]) -> str
         if median is None:
             continue
         higher_better = METRIC_IMPROVES_WITH_HIGHER[metric]
-        status = (
-            "improved"
-            if (median > 1.0) == higher_better
-            else "regressed" if median != 1.0 else "flat"
-        )
+        status = classify_ratio(
+            metric,
+            median,
+            highlight_threshold=0.0,
+            fail_threshold=None,
+        ).verdict
         better = sum(
             1
             for pair in data.pairs.values()
@@ -956,16 +1005,20 @@ def render_html(data: VersionsData, sections: list[tuple[str, str, str]]) -> str
             f"· {status}</div>"
             "</div>"
         )
-    if data.micro is not None and data.micro.benches:
-        median = statistics.median(b.ratio for b in data.micro.benches)
-        status = "improved" if median < 1.0 else "regressed"
-        tiles += (
-            f'<div class="tile {status}">'
-            '<div class="label">micro benchmarks — us/op 比值中位</div>'
-            f'<div class="value">{median:.3f}</div>'
-            f'<div class="delta">{len(data.micro.benches)} benches · {status}</div>'
-            "</div>"
-        )
+    if data.micro is not None:
+        micro_ratios = _micro_ratios(data.micro)
+        if micro_ratios:
+            median = statistics.median(micro_ratios)
+            status = (
+                "improved" if median < 1.0 else "regressed" if median > 1.0 else "flat"
+            )
+            tiles += (
+                f'<div class="tile {status}">'
+                '<div class="label">micro benchmarks — us/op 比值中位</div>'
+                f'<div class="value">{median:.3f}</div>'
+                f'<div class="delta">{len(micro_ratios)} benches · {status}</div>'
+                "</div>"
+            )
 
     body = "".join(
         f'<h2>{heading}</h2>\n<figure class="plate">\n{svg}\n</figure>\n'
@@ -1046,8 +1099,10 @@ body {{ max-width: 1400px; font-family: ui-monospace, monospace; }}
 """
 
 
-def _verdict_ratio(ratio: float, higher_better: bool) -> bool:
+def _verdict_ratio(ratio: float | None, higher_better: bool) -> bool:
     """True when the ratio favours 3.15 (the B/new side)."""
+    if ratio is None:
+        return False
     return ratio > 1.0 if higher_better else ratio < 1.0
 
 
@@ -1069,7 +1124,7 @@ def _md_pair_table(data: VersionsData, metric: str, lines: list[str]) -> None:
             lines.append(
                 f"| {w} | {c} | {_fmt_value(metric, metric_value(pair.old, metric))} "
                 f"| {_fmt_value(metric, metric_value(pair.new, metric))} "
-                f"| {ratio:.3f}{mark} |"
+                f"| {format_ratio(ratio)}{mark} |"
             )
     better = "&gt;" if METRIC_IMPROVES_WITH_HIGHER[metric] else "&lt;"
     lines.append("")
@@ -1102,11 +1157,13 @@ def _md_lima_table(data: VersionsData, metric: str, lines: list[str]) -> None:
                 UNSTABLE_MARK if cell[flavor_label].unstable else ""
                 for flavor_label, _ in LIMA_FLAVORS
             ]
+            nogil_ratio = _safe_ratio(values[0], values[1])
+            jit_ratio = _safe_ratio(values[0], values[2])
             lines.append(
                 f"| {w} | {c} | {_fmt_value(metric, values[0])}{marks[0]} "
                 f"| {_fmt_value(metric, values[1])}{marks[1]} "
                 f"| {_fmt_value(metric, values[2])}{marks[2]} "
-                f"| {values[1] / values[0]:.3f} | {values[2] / values[0]:.3f} |"
+                f"| {format_ratio(nogil_ratio)} | {format_ratio(jit_ratio)} |"
             )
     lines.append("")
 
@@ -1155,7 +1212,7 @@ def render_markdown(data: VersionsData, micro_svg_name: str) -> str:
         for bench in sorted(data.micro.benches, key=lambda b: b.name):
             lines.append(
                 f"| {bench.name} | {bench.old_us:.3f} | {bench.new_us:.3f} "
-                f"| {bench.ratio:.3f} |"
+                f"| {format_ratio(bench.ratio)} |"
             )
         lines.append("")
     else:
@@ -1268,9 +1325,11 @@ def write_report(inputs: PyVersionsInputs) -> Path:
     pdf_svgs.append(micro_svg)
     sections.append(("micro", "micro benchmarks (us/op ratio)", micro_svg))
     if data.micro is not None:
-        print(
-            f"micro: median {statistics.median(b.ratio for b in data.micro.benches):.3f}"
-        )
+        micro_ratios = _micro_ratios(data.micro)
+        if micro_ratios:
+            print(f"micro: median {statistics.median(micro_ratios):.3f}")
+        else:
+            print("micro: median n/a")
     else:
         print(data.micro_note)
 

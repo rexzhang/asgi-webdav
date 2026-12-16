@@ -43,7 +43,7 @@ def _probe_ready(port: int) -> bool:
         conn.close()
     except OSError:
         return False
-    return response is not None and 100 <= response.status < 600
+    return response is not None and response.status == 200
 
 
 class ServerHandle:
@@ -68,6 +68,7 @@ class ServerHandle:
             str(interp.path),
             "-m",
             "asgi_webdav",
+            "serve",
             "-c",
             str(config_path),
             "-H",

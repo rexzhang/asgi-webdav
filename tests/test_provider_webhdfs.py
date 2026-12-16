@@ -501,8 +501,8 @@ async def test_dav_response_generator_empty(
         fake_request, DAVPath("/file.txt"), None, None
     )
 
-    result = [chunk async for chunk, more in gen]
-    assert result == [None]
+    result = [(chunk, more) async for chunk, more in gen]
+    assert result == [(b"", False)]
 
 
 @pytest.mark.asyncio

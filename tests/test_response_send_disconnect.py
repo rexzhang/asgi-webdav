@@ -8,11 +8,8 @@ from asgiref.typing import ASGIReceiveEvent, ASGISendEvent
 from asgi_webdav.config import Config
 from asgi_webdav.constants import DAVResponseBodyGenerator
 from asgi_webdav.request import DAVRequest
-from asgi_webdav.response import (
-    DAVResponse,
-    DAVSenderRaw,
-    _watch_client_disconnect,
-)
+from asgi_webdav.response import DAVResponse, DAVSenderRaw
+from asgi_webdav.response.senders import _watch_client_disconnect
 
 from .kits.asgi import ASGIFakeReceive, ASGIFakeSend, create_asgiref_http_scope_object
 

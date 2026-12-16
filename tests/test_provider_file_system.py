@@ -15,7 +15,7 @@ from asgi_webdav.constants import RESPONSE_DATA_BLOCK_SIZE, DAVPath, DAVUser
 from asgi_webdav.property import DAVProperty
 from asgi_webdav.provider.file_system import (
     FileSystemProvider,
-    _dav_response_body_generator,
+    _dav_response_body_stream,
     _discard_stream,
     _FileProbe,
     _load_extra_property,
@@ -109,7 +109,7 @@ def make_fs_provider(
 
 
 @pytest.mark.asyncio
-async def test_dav_response_body_generator_multi_block(tmp_path: Path) -> None:
+async def test_dav_response_body_stream_multi_block(tmp_path: Path) -> None:
     # a file larger than one block exercises the full-block loop branch
     big_file = tmp_path / "big.bin"
     block = bytes(range(256)) * 256  # 64KB
@@ -118,7 +118,7 @@ async def test_dav_response_body_generator_multi_block(tmp_path: Path) -> None:
     probe = await _stat_open_read_block_async(big_file, RESPONSE_DATA_BLOCK_SIZE)
     chunks = [
         (data, more)
-        async for data, more in _dav_response_body_generator(
+        async for data, more in _dav_response_body_stream(
             probe, big_file.stat().st_size
         )
     ]
@@ -146,7 +146,7 @@ async def test_get_res_etag(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_dav_response_body_generator_content_range_multi_block(
+async def test_dav_response_body_stream_content_range_multi_block(
     tmp_path: Path,
 ) -> None:
     # a content range spanning more than one block exercises the range
@@ -166,7 +166,7 @@ async def test_dav_response_body_generator_content_range_multi_block(
     probe = await _stat_open_tmp_async(big_file, RESPONSE_DATA_BLOCK_SIZE)
     chunks = [
         (data, more)
-        async for data, more in _dav_response_body_generator(
+        async for data, more in _dav_response_body_stream(
             probe,
             len(block) * 3,
             content_range,
@@ -507,13 +507,13 @@ async def test_body_generator_chunk_parity(tmp_path: Path) -> None:
     empty = tmp_path / "empty.bin"
     empty.write_bytes(b"")
     probe = make_plain_probe(empty)
-    chunks = [(d, m) async for d, m in _dav_response_body_generator(probe, 0)]
+    chunks = [(d, m) async for d, m in _dav_response_body_stream(probe, 0)]
     assert chunks == [(b"", False)]
 
     small = tmp_path / "small.bin"
     small.write_bytes(b"tiny")
     probe = make_plain_probe(small)
-    chunks = [(d, m) async for d, m in _dav_response_body_generator(probe, 4)]
+    chunks = [(d, m) async for d, m in _dav_response_body_stream(probe, 4)]
     assert chunks == [(b"tiny", False)]
 
     exact = tmp_path / "exact.bin"
@@ -521,7 +521,7 @@ async def test_body_generator_chunk_parity(tmp_path: Path) -> None:
     probe = make_plain_probe(exact)
     chunks = [
         (d, m)
-        async for d, m in _dav_response_body_generator(probe, RESPONSE_DATA_BLOCK_SIZE)
+        async for d, m in _dav_response_body_stream(probe, RESPONSE_DATA_BLOCK_SIZE)
     ]
     assert chunks == [(b"x" * RESPONSE_DATA_BLOCK_SIZE, False)]
 
@@ -536,7 +536,7 @@ async def test_body_generator_range_within_block(tmp_path: Path) -> None:
 
     probe = await _stat_open_tmp_async(target, RESPONSE_DATA_BLOCK_SIZE)
     chunks = [
-        (d, m) async for d, m in _dav_response_body_generator(probe, 10, content_range)
+        (d, m) async for d, m in _dav_response_body_stream(probe, 10, content_range)
     ]
 
     assert chunks == [(b"2345", False)]
@@ -738,9 +738,7 @@ async def test_body_generator_close_oserror_suppressed(
     mock_fp.close.side_effect = [None, OSError(errno.EIO, "close io")]
 
     probe = _FileProbe(target.stat(), mock_fp, block)
-    chunks = [
-        (d, m) async for d, m in _dav_response_body_generator(probe, 2 * len(block))
-    ]
+    chunks = [(d, m) async for d, m in _dav_response_body_stream(probe, 2 * len(block))]
 
     assert chunks == [(block, True), (block, False)]
     assert mock_fp.close.call_count == 2
@@ -837,9 +835,7 @@ async def test_body_generator_plain_truncation_race_breaks(
     assert probe.fp is not None
     fp = probe.fp
 
-    chunks = [
-        (d, m) async for d, m in _dav_response_body_generator(probe, 3 * len(block))
-    ]
+    chunks = [(d, m) async for d, m in _dav_response_body_stream(probe, 3 * len(block))]
 
     assert chunks[-1][1] is False
     assert fp.closed
@@ -858,7 +854,7 @@ async def test_body_generator_range_truncation_race_breaks(
 
     probe = await _stat_open_tmp_async(target, RESPONSE_DATA_BLOCK_SIZE)
     chunks = [
-        (d, m) async for d, m in _dav_response_body_generator(probe, 100, content_range)
+        (d, m) async for d, m in _dav_response_body_stream(probe, 100, content_range)
     ]
 
     assert b"".join(d for d, _ in chunks) == b"0123456789"
@@ -874,7 +870,7 @@ async def test_body_generator_range_none_fp_returns(tmp_path: Path) -> None:
     probe = _FileProbe(None, None, b"")
 
     chunks = [
-        (d, m) async for d, m in _dav_response_body_generator(probe, 10, content_range)
+        (d, m) async for d, m in _dav_response_body_stream(probe, 10, content_range)
     ]
 
     assert chunks == []

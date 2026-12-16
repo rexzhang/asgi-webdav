@@ -12,6 +12,13 @@ from typing import Any
 from tools.common.env import REPO_ROOT
 from tools.common.error import ToolError
 from tools.perf.bench import BenchSample
+from tools.perf.comparison import (
+    MetricComparison,
+    classify_ratio,
+    format_ratio,
+    optional_float,
+    verdict_label,
+)
 from tools.perf.interpreters import Interpreter
 from tools.perf.settings import Settings
 from tools.perf.trend import REPORT_CSS
@@ -135,6 +142,10 @@ def collect_bench_samples(run_dir: Path) -> list[BenchSample]:
     return samples
 
 
+def _fmt_optional(value: float | None, digits: int) -> str:
+    return "n/a" if value is None else f"{value:.{digits}f}"
+
+
 def write_bench_summary(run_dir: Path, samples: list[BenchSample]) -> None:
     summary = {
         "schema_version": SCHEMA_VERSION,
@@ -144,15 +155,21 @@ def write_bench_summary(run_dir: Path, samples: list[BenchSample]) -> None:
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
     lines = [
-        "| interpreter | variant | workload | c | median rps | p99 ms | server cpu/sample | errors | unstable |",
-        "|---|---|---|---:|---:|---:|---:|---:|---|",
+        "| interpreter | variant | workload | c | median rps | p99 ms | "
+        "first byte ms | first body ms | decodable ms | mismatches | "
+        "server cpu/sample | errors | unstable |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for sample in sorted(samples, key=lambda s: s.key):
         lines.append(
             f"| {sample.interpreter} | {sample.variant} | {sample.workload} "
-            f"| {sample.concurrency} | {sample.rps:.1f} | {sample.lat_ms_p99:.2f} "
-            f"| {sample.server_cpu_s:.3f} s | {sample.errors} "
-            f"| {'yes' if sample.unstable else ''} |"
+            f"| {sample.concurrency} | {sample.rps:.1f} "
+            f"| {_fmt_optional(sample.lat_ms_p99, 2)} "
+            f"| {_fmt_optional(sample.first_byte_ms_p50, 2)} "
+            f"| {_fmt_optional(sample.first_body_ms_p50, 2)} "
+            f"| {_fmt_optional(sample.decodable_ms_p50, 2)} "
+            f"| {sample.mismatches} | {sample.server_cpu_s:.3f} s "
+            f"| {sample.errors} | {'yes' if sample.unstable else ''} |"
         )
     (run_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -177,14 +194,6 @@ def write_canonical_json(path: Path, data: Any) -> None:
 # ---------------------------------------------------------------------------
 # compare reports (cross-version comparison, self-contained and archivable)
 
-# metric direction: True when a higher value means better (rps), False when
-# a lower value means better (p99, cpu_per_req)
-METRIC_IMPROVES_WITH_HIGHER: dict[str, bool] = {
-    "rps": True,
-    "p99": False,
-    "cpu_per_req": False,
-}
-
 
 def _load_meta_summary(run_dir: Path) -> dict[str, Any]:
     """Lightweight side description for compare reports (tolerant)."""
@@ -207,6 +216,23 @@ def _load_meta_summary(run_dir: Path) -> dict[str, Any]:
     return side
 
 
+def _row_comparison(report: dict[str, Any], row: dict[str, Any]) -> MetricComparison:
+    verdict = row.get("verdict")
+    ratio = optional_float(row.get("ratio_b_over_a"))
+    if isinstance(verdict, str):
+        return MetricComparison(ratio, verdict, bool(row.get("fail", False)))
+    return classify_ratio(
+        report["metric"],
+        ratio,
+        highlight_threshold=report["thresholds"]["highlight"],
+        fail_threshold=report["thresholds"]["fail"],
+    )
+
+
+def _fmt_cell(value: Any) -> str:
+    return "n/a" if value is None else str(value)
+
+
 def build_compare_report(
     run_dir_a: Path,
     run_dir_b: Path,
@@ -217,18 +243,30 @@ def build_compare_report(
     fail_threshold: float | None,
 ) -> dict[str, Any]:
     """Assemble the self-contained cross-version comparison report."""
-    improves_with_higher = METRIC_IMPROVES_WITH_HIGHER[metric]
-    improved = 0
-    regressed = 0
-    flat = 0
+    counts = {
+        "improved": 0,
+        "regressed": 0,
+        "flat": 0,
+        "not_comparable": 0,
+    }
     for row in rows:
-        ratio = row["ratio_b_over_a"]
-        if abs(ratio - 1.0) <= highlight_threshold:
-            flat += 1
-        elif (ratio > 1.0) == improves_with_higher:
-            improved += 1
+        a = optional_float(row.get("a"))
+        b = optional_float(row.get("b"))
+        ratio = optional_float(row.get("ratio_b_over_a"))
+        if a is None or b is None or a == 0:
+            ratio = None
+        comparison = classify_ratio(
+            metric,
+            ratio,
+            highlight_threshold=highlight_threshold,
+            fail_threshold=fail_threshold,
+        )
+        row["verdict"] = comparison.verdict
+        row["fail"] = comparison.fails
+        if comparison.verdict == "n/a":
+            counts["not_comparable"] += 1
         else:
-            regressed += 1
+            counts[comparison.verdict] += 1
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -241,9 +279,10 @@ def build_compare_report(
         "b": _load_meta_summary(run_dir_b),
         "rows": rows,
         "summary": {
-            "improved": improved,
-            "regressed": regressed,
-            "flat": flat,
+            "improved": counts["improved"],
+            "regressed": counts["regressed"],
+            "flat": counts["flat"],
+            "not_comparable": counts["not_comparable"],
             "shared_keys": len(rows),
         },
     }
@@ -277,30 +316,24 @@ def render_compare_markdown(report: dict[str, Any]) -> str:
         _side_line("B (current)", report["b"]),
         "",
         f"**B vs A: {summary['improved']} improved, "
-        f"{summary['regressed']} regressed, {summary['flat']} flat "
+        f"{summary['regressed']} regressed, {summary['flat']} flat, "
+        f"{summary.get('not_comparable', 0)} n/a "
         f"(of {summary['shared_keys']} shared keys)**",
         "",
         "| key | A | B | B/A | verdict |",
         "|---|---:|---:|---:|---|",
     ]
-    improves_with_higher = METRIC_IMPROVES_WITH_HIGHER[report["metric"]]
-    fail_threshold = report["thresholds"]["fail"]
     for row in report["rows"]:
-        ratio = row["ratio_b_over_a"]
-        if abs(ratio - 1.0) <= threshold:
-            verdict = "flat"
-        elif (ratio > 1.0) == improves_with_higher:
-            verdict = "improved"
-        else:
-            verdict = "regressed"
-        if fail_threshold is not None and abs(ratio - 1.0) > fail_threshold:
-            verdict += " FAIL"
+        comparison = _row_comparison(report, row)
         key_info = row["key"]
         name = (
             f"{key_info['interpreter']}/{key_info['variant']}/"
             f"{key_info['workload']}/c{key_info['concurrency']}"
         )
-        lines.append(f"| {name} | {row['a']} | {row['b']} | {ratio} | {verdict} |")
+        lines.append(
+            f"| {name} | {_fmt_cell(row.get('a'))} | {_fmt_cell(row.get('b'))} "
+            f"| {format_ratio(comparison.ratio)} | {verdict_label(comparison)} |"
+        )
     if report["a"].get("platform") != report["b"].get("platform"):
         lines += [
             "",
@@ -319,16 +352,20 @@ def _compare_conclusion_tiles(report: dict[str, Any]) -> str:
     """Trend-style KPI tiles derived from the report rows: the KPI cell,
     per-plane medians, and the biggest moves. No external judgement."""
 
-    improves_with_higher = METRIC_IMPROVES_WITH_HIGHER[report["metric"]]
+    metric = report["metric"]
     threshold = report["thresholds"]["highlight"]
+    fail_threshold = report["thresholds"]["fail"]
 
     def _esc_local(text: str) -> str:
         return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    def _verdict(ratio: float) -> str:
-        if abs(ratio - 1.0) <= threshold:
-            return "flat"
-        return "improved" if (ratio > 1.0) == improves_with_higher else "regressed"
+    def _verdict(ratio: float) -> MetricComparison:
+        return classify_ratio(
+            metric,
+            ratio,
+            highlight_threshold=threshold,
+            fail_threshold=fail_threshold,
+        )
 
     def _tile(label: str, value: str, delta: str, status: str) -> str:
         return (
@@ -342,9 +379,14 @@ def _compare_conclusion_tiles(report: dict[str, Any]) -> str:
     planes: dict[str, list[tuple[float, float, dict[str, Any]]]] = {}
     kpi_row: dict[str, Any] | None = None
     for row in report["rows"]:
+        ratio = optional_float(row.get("ratio_b_over_a"))
+        a = optional_float(row.get("a"))
+        b = optional_float(row.get("b"))
+        if ratio is None or a is None or b is None:
+            continue
         key = row["key"]
         plane = f"{key['interpreter']}/{key['variant']}"
-        planes.setdefault(plane, []).append((float(row["a"]), float(row["b"]), key))
+        planes.setdefault(plane, []).append((a, b, key))
         if (
             key["workload"] == "put-4k"
             and key["interpreter"] == "py315"
@@ -356,51 +398,59 @@ def _compare_conclusion_tiles(report: dict[str, Any]) -> str:
 
     tiles = ""
     if kpi_row is not None:
-        ratio = kpi_row["ratio_b_over_a"]
-        status = _verdict(ratio)
-        tiles += _tile(
-            "KPI put-4k py315 c1",
-            f"{kpi_row['a']} → {kpi_row['b']}",
-            f"{ratio:.2f}x · {status}",
-            status,
-        )
+        ratio = optional_float(kpi_row.get("ratio_b_over_a"))
+        if ratio is not None:
+            comparison = _verdict(ratio)
+            status = comparison.verdict
+            tiles += _tile(
+                "KPI put-4k py315 c1",
+                f"{kpi_row['a']} → {kpi_row['b']}",
+                f"{ratio:.2f}x · {status}",
+                status,
+            )
     for plane, cells in sorted(planes.items()):
         ratios = sorted(b / a for a, b, _ in cells if a)
         if not ratios:
             continue
         median = ratios[len(ratios) // 2]
-        status = _verdict(median)
-        improved = sum(1 for r in ratios if _verdict(r) == "improved")
-        regressed = sum(1 for r in ratios if _verdict(r) == "regressed")
+        comparison = _verdict(median)
+        improved = sum(1 for r in ratios if _verdict(r).verdict == "improved")
+        regressed = sum(1 for r in ratios if _verdict(r).verdict == "regressed")
         tiles += _tile(
             plane,
             f"{median:.3f}",
             f"{improved} 升 / {regressed} 降 / "
-            f"{len(ratios) - improved - regressed} 平 · 中位 {status}",
-            status,
+            f"{len(ratios) - improved - regressed} 平 · 中位 {comparison.verdict}",
+            comparison.verdict,
         )
-    sortable = [(float(row["ratio_b_over_a"]), row) for row in report["rows"]]
-    best_ratio, best = max(sortable, key=lambda pair: pair[0])
-    worst_ratio, worst = min(sortable, key=lambda pair: pair[0])
+    sortable = [
+        (optional_float(row.get("ratio_b_over_a")), row)
+        for row in report["rows"]
+        if optional_float(row.get("ratio_b_over_a")) is not None
+    ]
+    if sortable:
+        best_ratio, best = max(sortable, key=lambda pair: pair[0] or 0.0)
+        worst_ratio, worst = min(sortable, key=lambda pair: pair[0] or 0.0)
 
-    def _name(key: dict[str, Any]) -> str:
-        return (
-            f"{key['interpreter']}/{key['variant']}/"
-            f"{key['workload']}/c{key['concurrency']}"
-        )
+        def _name(key: dict[str, Any]) -> str:
+            return (
+                f"{key['interpreter']}/{key['variant']}/"
+                f"{key['workload']}/c{key['concurrency']}"
+            )
 
-    tiles += _tile(
-        "最大提升",
-        f"{(best_ratio - 1.0) * 100.0:+.1f}%",
-        _esc_local(_name(best["key"])),
-        "improved",
-    )
-    tiles += _tile(
-        "最大回退",
-        f"{(worst_ratio - 1.0) * 100.0:+.1f}%",
-        _esc_local(_name(worst["key"])),
-        "regressed",
-    )
+        if best_ratio is not None and worst_ratio is not None:
+            tiles += _tile(
+                "最大提升",
+                f"{(best_ratio - 1.0) * 100.0:+.1f}%",
+                _esc_local(_name(best["key"])),
+                "improved",
+            )
+            tiles += _tile(
+                "最大回退",
+                f"{(worst_ratio - 1.0) * 100.0:+.1f}%",
+                _esc_local(_name(worst["key"])),
+                "regressed",
+            )
     return f'<nav class="tiles">{tiles}</nav>'
 
 
@@ -435,20 +485,10 @@ def render_compare_html(
 
     summary = report["summary"]
     threshold = report["thresholds"]["highlight"]
-    improves_with_higher = METRIC_IMPROVES_WITH_HIGHER[report["metric"]]
-    fail_threshold = report["thresholds"]["fail"]
 
     verdict_rows = ""
     for row in report["rows"]:
-        ratio = row["ratio_b_over_a"]
-        if abs(ratio - 1.0) <= threshold:
-            verdict = "flat"
-        elif (ratio > 1.0) == improves_with_higher:
-            verdict = "improved"
-        else:
-            verdict = "regressed"
-        if fail_threshold is not None and abs(ratio - 1.0) > fail_threshold:
-            verdict += " FAIL"
+        comparison = _row_comparison(report, row)
         key_info = row["key"]
         name = (
             f"{key_info['interpreter']}/{key_info['variant']}/"
@@ -456,8 +496,10 @@ def render_compare_html(
         )
         verdict_rows += (
             f"<tr><td class='mono'>{_esc(name)}</td>"
-            f"<td>{_esc(row['a'])}</td><td>{_esc(row['b'])}</td>"
-            f"<td>{ratio:.3f}</td><td>{_esc(verdict)}</td></tr>"
+            f"<td>{_esc(_fmt_cell(row.get('a')))}</td>"
+            f"<td>{_esc(_fmt_cell(row.get('b')))}</td>"
+            f"<td>{_esc(format_ratio(comparison.ratio))}</td>"
+            f"<td>{_esc(verdict_label(comparison))}</td></tr>"
         )
 
     warning = ""
@@ -486,7 +528,8 @@ def render_compare_html(
         f"{_side_line('B (current)', report['b'])}\n"
         "</ul>\n"
         f"<p><b>B vs A: {summary['improved']} improved, "
-        f"{summary['regressed']} regressed, {summary['flat']} flat "
+        f"{summary['regressed']} regressed, {summary['flat']} flat, "
+        f"{summary.get('not_comparable', 0)} n/a "
         f"(of {summary['shared_keys']} shared keys)</b></p>\n"
         "<h2>关键结论</h2>\n"
         f"{_compare_conclusion_tiles(report)}\n"

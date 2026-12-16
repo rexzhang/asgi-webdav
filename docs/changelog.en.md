@@ -6,6 +6,14 @@
     - feat(cli)!: the bare asgi-webdav [OPTIONS] form is removed
         - start the server via asgi-webdav serve [OPTIONS]; add serve to scripts and container CMDs
         - options and short flags are unchanged; dataclass-click joins the runtime dependencies
+- WebDAV support:
+    - feat(compression): negotiate and stream compressed responses
+        - gzip/deflate/zstd selection from multi-value Accept-Encoding with q-values, Vary, weak ETags, 406 handling, and 206/416/no-body/HEAD hard bypasses
+- Performance:
+    - perf(compression): stream gzip and offload bounded large-response compression
+        - zlib streaming with aggregated ASGI body writes; per-loop worker pools controlled by compression.worker_count (default 1, range 0..64), with sync fallback when lifespan state is unavailable
+    - perf(tools): add compression benchmarks and null-safe comparison reports
+        - stdlib driver records first-byte, first-body, and decodable latency; compare/trend/py-versions/report paths render null metrics as n/a; fixture manifests verify new compression samples
 - Template system:
     - feat: whole-server template system — configurable Jinja2 HTML templates for the directory browser, 401 error page, and admin pages
     - feat: `template_dir` config (env `WEBDAV_TEMPLATE_DIR`, CLI `--template-dir`) overrides bundled templates per file, with custom-dir-first resolution and bundled fallback
@@ -25,6 +33,8 @@
         - Commands: build/push/send/deploy/pypi-build/pypi-publish/mkdocs under a chained dataclass-click CLI with a global --env switch; per-stage deployment semantics unchanged
         - All private values (ssh targets, registry, image identity) move to deploy.toml (not committed); cp deploy.toml.example deploy.toml and fill real values once before deploying
         - the base-image pull degrades to a tolerated refresh — build proceeds from the local docker cache when Docker Hub is unreachable, and aborts only when no cached base image exists
+    - refactor(response): split the response module into a managed package
+        - response/common.py centralizes header helpers and shared response types; dedicated model, negotiation, codecs, compression, senders, and hide modules replace the monolith
 
 ## 2.3.0 - 20261104
 

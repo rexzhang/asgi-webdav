@@ -28,10 +28,12 @@ import base64
 import json
 import sys
 import time
+import zlib
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 USER_AGENT = "asgi-webdav-perf-driver/1.0"
 
@@ -48,6 +50,9 @@ class DriverTarget:
     extra_headers: list[tuple[bytes, bytes]] = field(default_factory=list)
     body: bytes | None = None
     timeout: float = DEFAULT_TIMEOUT
+    expected_status: int | None = None
+    expected_content_encoding: bytes | None = None
+    decode_probe_every: int = 0
 
 
 @dataclass
@@ -63,11 +68,18 @@ class DriverResult:
     errors: int
     status_counts: dict[str, int]
     rps: float
-    lat_ms_p50: float
-    lat_ms_p90: float
-    lat_ms_p99: float
-    lat_ms_mean: float
+    lat_ms_p50: float | None
+    lat_ms_p90: float | None
+    lat_ms_p99: float | None
+    lat_ms_mean: float | None
     bytes_read: int
+    first_byte_ms_p50: float | None
+    first_byte_ms_p99: float | None
+    first_body_ms_p50: float | None
+    first_body_ms_p99: float | None
+    decodable_ms_p50: float | None
+    decodable_ms_p99: float | None
+    mismatches: int
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -83,12 +95,23 @@ class DriverResult:
             "errors": self.errors,
             "status_counts": self.status_counts,
             "rps": round(self.rps, 2),
-            "lat_ms_p50": round(self.lat_ms_p50, 3),
-            "lat_ms_p90": round(self.lat_ms_p90, 3),
-            "lat_ms_p99": round(self.lat_ms_p99, 3),
-            "lat_ms_mean": round(self.lat_ms_mean, 3),
+            "lat_ms_p50": _round_optional(self.lat_ms_p50, 3),
+            "lat_ms_p90": _round_optional(self.lat_ms_p90, 3),
+            "lat_ms_p99": _round_optional(self.lat_ms_p99, 3),
+            "lat_ms_mean": _round_optional(self.lat_ms_mean, 3),
             "bytes_read": self.bytes_read,
+            "first_byte_ms_p50": _round_optional(self.first_byte_ms_p50, 3),
+            "first_byte_ms_p99": _round_optional(self.first_byte_ms_p99, 3),
+            "first_body_ms_p50": _round_optional(self.first_body_ms_p50, 3),
+            "first_body_ms_p99": _round_optional(self.first_body_ms_p99, 3),
+            "decodable_ms_p50": _round_optional(self.decodable_ms_p50, 3),
+            "decodable_ms_p99": _round_optional(self.decodable_ms_p99, 3),
+            "mismatches": self.mismatches,
         }
+
+
+def _round_optional(value: float | None, digits: int) -> float | None:
+    return round(value, digits) if value is not None else None
 
 
 class _ConnectionClosed(Exception):
@@ -98,7 +121,7 @@ class _ConnectionClosed(Exception):
 def _build_target(args: argparse.Namespace) -> DriverTarget:
     headers: list[tuple[bytes, bytes]] = [
         (b"user-agent", USER_AGENT.encode("ascii")),
-        (b"accept-encoding", b"gzip, deflate"),
+        (b"accept-encoding", args.accept_encoding.encode("ascii")),
     ]
     for raw in args.header or ():
         key, sep, value = raw.partition(":")
@@ -130,6 +153,13 @@ def _build_target(args: argparse.Namespace) -> DriverTarget:
         extra_headers=headers,
         body=body,
         timeout=args.timeout,
+        expected_status=args.expect_status,
+        expected_content_encoding=(
+            args.expect_content_encoding.encode("ascii").lower()
+            if args.expect_content_encoding is not None
+            else None
+        ),
+        decode_probe_every=args.decode_probe_every,
     )
 
 
@@ -151,13 +181,71 @@ def _build_request(target: DriverTarget) -> bytes:
     return head
 
 
+@dataclass(slots=True)
+class _ResponseRead:
+    status: int
+    body_bytes: int
+    content_encoding: bytes
+    first_byte_ms: float
+    first_body_ms: float | None
+    decodable_ms: float | None
+
+
+def _make_zstd_decompressor() -> Any | None:
+    if sys.version_info < (3, 14):
+        return None
+    try:
+        from compression import zstd
+    except ImportError:
+        return None
+    return zstd.ZstdDecompressor()
+
+
+class _DecodeProbe:
+    def __init__(self, encoding: bytes) -> None:
+        self._decoder: Any = None
+        if encoding == b"gzip":
+            self._decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif encoding == b"deflate":
+            self._decoder = zlib.decompressobj()
+        elif encoding == b"zstd":
+            self._decoder = _make_zstd_decompressor()
+        self._saw_output = False
+
+    @property
+    def enabled(self) -> bool:
+        return self._decoder is not None
+
+    def feed(self, data: bytes) -> bool:
+        if self._decoder is None or self._saw_output:
+            return self._saw_output
+        try:
+            output = self._decoder.decompress(data)
+        except Exception:
+            self._decoder = None
+            return False
+        if output:
+            self._saw_output = True
+        return self._saw_output
+
+
 async def _read_response(
-    reader: asyncio.StreamReader, *, no_body: bool
-) -> tuple[int, int]:
-    """Read one full HTTP response, return (status, body bytes read)."""
-    status_line = await reader.readline()
-    if not status_line:
+    reader: asyncio.StreamReader,
+    *,
+    no_body: bool,
+    request_started: float,
+    decode_probe: bool,
+    clock: Callable[[], float] = time.perf_counter,
+) -> _ResponseRead:
+    """Read one HTTP response and record wire/first-decodable timings."""
+    first_byte = await reader.read(1)
+    if not first_byte:
         raise _ConnectionClosed
+    first_byte_ms = (clock() - request_started) * 1000.0
+    status_tail = await reader.readline()
+    if not status_tail:
+        raise _ConnectionClosed
+    status_line = first_byte + status_tail
     parts = status_line.split(None, 2)
     if len(parts) < 2 or not parts[1].isdigit():
         msg = f"malformed status line: {status_line!r}"
@@ -165,6 +253,7 @@ async def _read_response(
     status = int(parts[1])
 
     content_length: int | None = None
+    content_encoding = b"identity"
     chunked = False
     while True:
         line = await reader.readline()
@@ -177,11 +266,26 @@ async def _read_response(
             content_length = int(value)
         elif key == "transfer-encoding" and "chunked" in value.lower():
             chunked = True
+        elif key == "content-encoding":
+            content_encoding = value.encode("latin-1").lower()
+    probe = _DecodeProbe(content_encoding) if decode_probe else None
 
     body_bytes = 0
-    # HEAD (and 204/304) carry no body even when Content-Length is present
+    first_body_ms: float | None = None
+    decodable_ms: float | None = None
+
+    def observe(chunk: bytes) -> None:
+        nonlocal first_body_ms, decodable_ms
+        if not chunk:
+            return
+        now = clock()
+        if first_body_ms is None:
+            first_body_ms = (now - request_started) * 1000.0
+        if probe is not None and decodable_ms is None and probe.feed(chunk):
+            decodable_ms = (now - request_started) * 1000.0
+
     if no_body or status in (204, 304):
-        return status, 0
+        return _ResponseRead(status, 0, content_encoding, first_byte_ms, None, None)
     if chunked:
         while True:
             size_line = await reader.readline()
@@ -189,8 +293,10 @@ async def _read_response(
             if size == 0:
                 await reader.readline()  # trailing CRLF after last chunk
                 break
+            data = await reader.readexactly(size)
+            await reader.readexactly(2)
             body_bytes += size
-            await reader.readexactly(size + 2)  # chunk data + CRLF
+            observe(data)
     elif content_length is not None and content_length > 0:
         remaining = content_length
         while remaining > 0:
@@ -198,16 +304,24 @@ async def _read_response(
             if not block:
                 raise _ConnectionClosed
             body_bytes += len(block)
+            observe(block)
             remaining -= len(block)
     elif content_length is None and status >= 200:
-        # close-delimited response
         while True:
             block = await reader.read(65536)
             if not block:
                 break
             body_bytes += len(block)
+            observe(block)
 
-    return status, body_bytes
+    return _ResponseRead(
+        status,
+        body_bytes,
+        content_encoding,
+        first_byte_ms,
+        first_body_ms,
+        decodable_ms,
+    )
 
 
 async def _worker(
@@ -217,6 +331,9 @@ async def _worker(
     counter: Counter[str],
     latencies: list[float],
     total_bytes: list[int],
+    first_byte_latencies: list[float],
+    first_body_latencies: list[float],
+    decodable_latencies: list[float],
 ) -> None:
     """One worker loop: keep-alive connection, sequential request cycles.
 
@@ -225,6 +342,7 @@ async def _worker(
     """
     no_body = target.method == "HEAD"
     conn: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
+    request_index = 0
     try:
         while True:
             if deadline is not None and time.monotonic() >= deadline:
@@ -241,10 +359,21 @@ async def _worker(
                     )
                 reader, writer = conn
                 start = time.perf_counter()
+                decode_probe = (
+                    target.decode_probe_every > 0
+                    and request_index % target.decode_probe_every == 0
+                )
+                request_index += 1
                 writer.write(_build_request(target))
                 await writer.drain()
-                status, body_bytes = await asyncio.wait_for(
-                    _read_response(reader, no_body=no_body), timeout=target.timeout
+                response = await asyncio.wait_for(
+                    _read_response(
+                        reader,
+                        no_body=no_body,
+                        request_started=start,
+                        decode_probe=decode_probe,
+                    ),
+                    timeout=target.timeout,
                 )
                 elapsed_ms = (time.perf_counter() - start) * 1000.0
             except (OSError, TimeoutError, _ConnectionClosed):
@@ -257,14 +386,34 @@ async def _worker(
                         pass
                 conn = None
                 continue
+            status = response.status
             status_class = f"{status // 100}xx"
             counter[status_class] += 1
-            if status >= 400:
-                counter["errors"] += 1
+            status_mismatch = (
+                target.expected_status is not None and status != target.expected_status
+            )
+            encoding_mismatch = (
+                target.expected_content_encoding is not None
+                and response.content_encoding != target.expected_content_encoding
+            )
+            mismatch = status_mismatch or encoding_mismatch
+            if mismatch:
+                counter["mismatch"] += 1
+            if target.expected_status is None:
+                status_ok = status < 400
             else:
+                status_ok = status == target.expected_status
+            if status_ok and not encoding_mismatch:
                 counter["ok"] += 1
-            latencies.append(elapsed_ms)
-            total_bytes[0] += body_bytes
+                latencies.append(elapsed_ms)
+                first_byte_latencies.append(response.first_byte_ms)
+                if response.first_body_ms is not None:
+                    first_body_latencies.append(response.first_body_ms)
+                if response.decodable_ms is not None:
+                    decodable_latencies.append(response.decodable_ms)
+                total_bytes[0] += response.body_bytes
+            else:
+                counter["errors"] += 1
     finally:
         if conn is not None:
             try:
@@ -273,9 +422,9 @@ async def _worker(
                 pass
 
 
-def _percentile(sorted_values: list[float], pct: float) -> float:
+def _percentile(sorted_values: list[float], pct: float) -> float | None:
     if not sorted_values:
-        return 0.0
+        return None
     index = min(
         len(sorted_values) - 1, max(0, round(pct / 100.0 * (len(sorted_values) - 1)))
     )
@@ -287,18 +436,34 @@ async def _run_load(
 ) -> DriverResult:
     counter: Counter[str] = Counter()
     latencies: list[float] = []
+    first_byte_latencies: list[float] = []
+    first_body_latencies: list[float] = []
+    decodable_latencies: list[float] = []
     total_bytes = [0]
     remaining = [count if count is not None else 0]
     deadline = time.monotonic() + duration if duration is not None else None
     start = time.perf_counter()
     await asyncio.gather(
         *(
-            _worker(target, deadline, remaining, counter, latencies, total_bytes)
+            _worker(
+                target,
+                deadline,
+                remaining,
+                counter,
+                latencies,
+                total_bytes,
+                first_byte_latencies,
+                first_body_latencies,
+                decodable_latencies,
+            )
             for _ in range(concurrency)
         )
     )
     elapsed = time.perf_counter() - start
     latencies.sort()
+    first_byte_latencies.sort()
+    first_body_latencies.sort()
+    decodable_latencies.sort()
     requests = counter["ok"] + counter["errors"]
     return DriverResult(
         method=target.method,
@@ -315,8 +480,15 @@ async def _run_load(
         lat_ms_p50=_percentile(latencies, 50),
         lat_ms_p90=_percentile(latencies, 90),
         lat_ms_p99=_percentile(latencies, 99),
-        lat_ms_mean=sum(latencies) / len(latencies) if latencies else 0.0,
+        lat_ms_mean=sum(latencies) / len(latencies) if latencies else None,
         bytes_read=total_bytes[0],
+        first_byte_ms_p50=_percentile(first_byte_latencies, 50),
+        first_byte_ms_p99=_percentile(first_byte_latencies, 99),
+        first_body_ms_p50=_percentile(first_body_latencies, 50),
+        first_body_ms_p99=_percentile(first_body_latencies, 99),
+        decodable_ms_p50=_percentile(decodable_latencies, 50),
+        decodable_ms_p99=_percentile(decodable_latencies, 99),
+        mismatches=counter["mismatch"],
     )
 
 
@@ -332,6 +504,23 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-c", "--concurrency", type=int, default=1)
     parser.add_argument("--auth", metavar="USER:PASS", help="HTTP Basic auth")
     parser.add_argument("--header", action="append", metavar="KEY: VALUE")
+    parser.add_argument(
+        "--accept-encoding",
+        default="gzip, deflate",
+        help="Accept-Encoding header value (default: gzip, deflate)",
+    )
+    parser.add_argument("--expect-status", type=int, help="expected HTTP status")
+    parser.add_argument(
+        "--expect-content-encoding",
+        help="expected Content-Encoding; identity also accepts an absent header",
+    )
+    parser.add_argument(
+        "--decode-probe-every",
+        type=int,
+        default=0,
+        metavar="N",
+        help="decode every Nth request to measure first decodable bytes (0 disables)",
+    )
     parser.add_argument("--body", help="request body as text")
     parser.add_argument("--body-file", help="request body read from file")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
