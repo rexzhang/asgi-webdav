@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from tools.common.env import REPO_ROOT
 from tools.common.error import ToolError
 from tools.common.lima import vm_instance
 from tools.common.proc import run_argv
+from tools.perf.awake import keep_awake_command
 from tools.perf.baseline import (
     REPO_BASELINE_NAME,
     baseline_dir,
@@ -44,6 +46,7 @@ from tools.perf.compat import (
     compat_smoke,
     write_compat_summary,
 )
+from tools.perf.envsync import sync_host_venv
 from tools.perf.fixtures import ensure_fixtures
 from tools.perf.interpreters import Interpreter, discover_interpreters
 from tools.perf.loadgen import (
@@ -89,12 +92,25 @@ def cli() -> None:
     """Performance and compatibility measurement for ASGI-WebDAV."""
 
 
+def _sync_host_interpreters(interpreters: Sequence[Interpreter]) -> None:
+    for interp in interpreters:
+        if not interp.available:
+            continue
+        sync_host_venv(interp.path, repo_root=REPO_ROOT, env=scrub_child_env())
+
+
 @cli.command()
 @click.option("-p", "--interpreter", "labels", multiple=True)
 def preflight(labels: tuple[str, ...]) -> None:
     """Probe the matrix and print what would run vs be skipped."""
     settings = Settings.load()
     interpreters = discover_interpreters(settings, labels or None)
+    _sync_host_interpreters(interpreters)
+    if sys.platform == "darwin":
+        click.echo(
+            "sleep guard: caffeinate -dims "
+            "(keep AC power connected and lid open or connected to an external display)"
+        )
     click.echo(f"loadgen: {resolve_loadgen(settings, 'auto')}")
     for interp in interpreters:
         state = "READY" if interp.available else "SKIP"
@@ -156,6 +172,7 @@ def fixtures(recreate: bool) -> None:
     "--stall", is_flag=True, default=False, help="asyncio-debug stall detection"
 )
 @click.option("--run-dir", default=None)
+@keep_awake_command
 def bench(
     labels: tuple[str, ...],
     workload_names: tuple[str, ...],
@@ -190,6 +207,7 @@ def bench(
     the_variants = variants or ("base",)
     the_labels = labels or ("py314", "py315")
     interpreters = discover_interpreters(settings, the_labels)
+    _sync_host_interpreters(interpreters)
     loadgen_resolved = resolve_loadgen(settings, loadgen)
     ctx = BenchContext(
         settings=settings,
@@ -229,6 +247,7 @@ def bench(
 @click.option("--quick", is_flag=True, default=False)
 @click.option("--run-dir", default=None)
 @click.pass_context
+@keep_awake_command
 def compat(
     ctx: click.Context, labels: tuple[str, ...], quick: bool, run_dir: str | None
 ) -> int:
@@ -238,6 +257,7 @@ def compat(
     the_run_dir = create_run_dir(settings, run_dir)
     the_run_dir.mkdir(parents=True, exist_ok=True)
     interpreters = discover_interpreters(settings, labels or None)
+    _sync_host_interpreters(interpreters)
     bench_ctx = BenchContext(
         settings=settings, run_dir=the_run_dir, loadgen="driver", samples=[]
     )
@@ -290,6 +310,7 @@ def compat(
 @click.option("--opcodes", is_flag=True, default=False)
 @click.option("--async-aware/--no-async-aware", default=True)
 @click.option("--run-dir", default=None)
+@keep_awake_command
 def profile(
     label: str,
     workload_name: str,
@@ -313,6 +334,7 @@ def profile(
     interp = discover_interpreters(settings, (label,))[0]
     if not interp.available:
         raise ToolError(f"interpreter unavailable: {interp.reason}")
+    _sync_host_interpreters((interp,))
     workload = WORKLOAD_TABLE.get(workload_name)
     if workload is None:
         raise ToolError(f"unknown workload {workload_name!r}")
@@ -334,12 +356,14 @@ def profile(
 @click.option("-p", "--interpreter", "labels", multiple=True)
 @click.option("--trace", is_flag=True, default=False)
 @click.option("--run-dir", default=None)
+@keep_awake_command
 def micro(labels: tuple[str, ...], trace: bool, run_dir: str | None) -> None:
     """Micro-benchmarks (timeit) under each target interpreter."""
     settings = Settings.load()
+    interpreters = discover_interpreters(settings, labels or None)
+    _sync_host_interpreters(interpreters)
     the_run_dir = create_run_dir(settings, run_dir)
     (the_run_dir / "micro").mkdir(parents=True, exist_ok=True)
-    interpreters = discover_interpreters(settings, labels or None)
     write_meta(the_run_dir, settings, interpreters)
     argv_tail = ["-m", "tools.perf.tasks.micro", "--json"]
     if trace:
@@ -365,6 +389,7 @@ def micro(labels: tuple[str, ...], trace: bool, run_dir: str | None) -> None:
 @click.option("--workload", "workload", default="all")
 @click.option("--cprofile", "cprofile_flag", is_flag=True, default=False)
 @click.option("--run-dir", default=None)
+@keep_awake_command
 def inproc(
     labels: tuple[str, ...],
     requests_n: int,
@@ -378,6 +403,7 @@ def inproc(
     the_run_dir = create_run_dir(settings, run_dir)
     (the_run_dir / "inproc").mkdir(parents=True, exist_ok=True)
     interpreters = discover_interpreters(settings, labels or None)
+    _sync_host_interpreters(interpreters)
     write_meta(the_run_dir, settings, interpreters)
     for interp in interpreters:
         if not interp.available:
@@ -599,6 +625,7 @@ def compare(
 @click.option("--quick", is_flag=True, default=False)
 @click.option("--run-dir", default=None)
 @click.pass_context
+@keep_awake_command
 def run(ctx: click.Context, quick: bool, run_dir: str | None) -> None:
     """One-shot macOS campaign: compat -> bench -> micro -> inproc -> profile."""
     settings = Settings.load()

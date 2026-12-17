@@ -210,3 +210,62 @@ def test_save_baseline_excludes_logs(env: Settings, tmp_path: Path) -> None:
     assert "compat/py315.json" in files
     assert "compat/summary.md" in files
     assert not any(path.endswith((".log", ".log.gz")) for path in files)
+
+
+def test_auto_save_skips_missing_or_empty_samples(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    called: list[Path] = []
+
+    def fake_save(
+        settings: Settings, run_dir: Path, name: str | None, *, force: bool
+    ) -> tuple[Path, str]:
+        called.append(run_dir)
+        return tmp_path / "unused", name or "unused"
+
+    monkeypatch.setattr(baseline_mod, "save_baseline", fake_save)
+
+    missing = tmp_path / "missing"
+    missing.mkdir()
+    baseline_mod.try_auto_save_baseline(missing)
+    assert "skipped" in capsys.readouterr().out
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "summary.json").write_text(
+        json.dumps({"schema_version": 1, "samples": []}), encoding="utf-8"
+    )
+    baseline_mod.try_auto_save_baseline(empty)
+    assert "skipped" in capsys.readouterr().out
+
+    no_raw = tmp_path / "no-raw"
+    no_raw.mkdir()
+    (no_raw / "summary.json").write_text(
+        json.dumps(
+            {"schema_version": 1, "samples": [_sample("get-4k", 1.0).to_dict()]}
+        ),
+        encoding="utf-8",
+    )
+    baseline_mod.try_auto_save_baseline(no_raw)
+    assert "skipped" in capsys.readouterr().out
+    assert called == []
+
+
+def test_auto_save_saves_when_samples_exist(
+    env: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = _make_run(tmp_path, marker="auto-save", rps=1.0)
+    sample_dir = run_dir / "bench" / "py315" / "base" / "get-4k" / "c1"
+    sample_dir.mkdir(parents=True)
+    (sample_dir / "sample.json").write_text(
+        json.dumps(_sample("get-4k", 1.0).to_dict()), encoding="utf-8"
+    )
+    monkeypatch.setattr(Settings, "load", lambda: env)
+    monkeypatch.setattr(baseline_mod, "auto_baseline_name", lambda: "auto-test")
+
+    baseline_mod.try_auto_save_baseline(run_dir)
+
+    target = env.log_dir / "baselines" / "auto-test"
+    assert (target / "baseline.json").is_file()

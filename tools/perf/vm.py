@@ -5,6 +5,8 @@ from __future__ import annotations
 import shutil
 import sys
 import time
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +17,8 @@ from tools.common.env import REPO_ROOT
 from tools.common.error import ToolError
 from tools.common.lima import ensure_vm, vm_instance
 from tools.common.proc import guest_argv, run_argv
+from tools.perf.awake import keep_awake_command
+from tools.perf.bench import BenchSampleKey
 from tools.perf.compat import collect_compat_entries, write_compat_summary
 from tools.perf.fixtures import ensure_fixtures
 from tools.perf.logs import archive_logs, warn_on_failure
@@ -42,24 +46,85 @@ _FIXED_OVERHEAD_S = 600.0
 class VMBenchVariant:
     venv: str
     label: str
-    # bench_one internally runs the FT+JIT A/B nojit pass, doubling the
-    # matrix for the tjit variant
-    weight: int = 1
+    build_python: str
+    # bench_one internally runs the FT+JIT A/B nojit pass for the tjit
+    # variant, doubling the bench matrix
+    nojit_control: bool = False
+
+    @property
+    def sync_target(self) -> tuple[str, str]:
+        return (f"$HOME/{self.venv}/bin/python", f"$HOME/{self.venv}")
 
 
 VM_BENCH_VARIANTS: tuple[VMBenchVariant, ...] = (
-    VMBenchVariant("venv-py315", "py315-lima"),
-    VMBenchVariant("venv-py315t", "py315t-lima"),
-    VMBenchVariant("venv-py315tjit", "py315tjit-lima", weight=2),
+    VMBenchVariant("venv-py315", "py315-lima", "/opt/py315/bin/python3.15"),
+    VMBenchVariant("venv-py315t", "py315t-lima", "/opt/py315t/bin/python3.15t"),
+    VMBenchVariant(
+        "venv-py315tjit",
+        "py315tjit-lima",
+        "/opt/py315tjit/bin/python3.15t",
+        nojit_control=True,
+    ),
 )
+
+_VM_PERF_VARIANT = next(v for v in VM_BENCH_VARIANTS if v.venv == "venv-py315")
+
+
+@dataclass(frozen=True)
+class VmRunResult:
+    exit_code: int | None
+    timed_out: bool
+    tarball_fetched: bool
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return (
+            not self.timed_out
+            and self.exit_code == 0
+            and self.tarball_fetched
+            and self.error is None
+        )
+
+
+def _variant_labels(variant: VMBenchVariant, *, include_nojit: bool) -> tuple[str, ...]:
+    if include_nojit and variant.nojit_control:
+        return (variant.label, f"{variant.label}-nojit")
+    return (variant.label,)
+
+
+def _bench_concurrencies(settings: Settings, quick: bool) -> tuple[int, ...]:
+    return (1,) if quick else settings.concurrencies
+
+
+def expected_vm_bench_keys(
+    settings: Settings, quick: bool
+) -> frozenset[BenchSampleKey]:
+    """Return the full set of bench sample keys a VM bench run must produce."""
+    workloads = QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS
+    concurrencies = _bench_concurrencies(settings, quick)
+    keys: set[BenchSampleKey] = set()
+    for variant in VM_BENCH_VARIANTS:
+        for label in _variant_labels(variant, include_nojit=not quick):
+            for workload in workloads:
+                for concurrency in concurrencies:
+                    keys.add((label, "base", workload, concurrency))
+    return frozenset(keys)
+
+
+def _clear_vm_bench_results(run_dir: Path) -> None:
+    bench_root = run_dir / "bench"
+    for variant in VM_BENCH_VARIANTS:
+        for label in _variant_labels(variant, include_nojit=True):
+            shutil.rmtree(bench_root / label, ignore_errors=True)
 
 
 def vm_bench_timeout(settings: Settings, quick: bool) -> float:
     """Timeout for the guest bench script, scaled to the actual matrix."""
     combos = (
-        sum(v.weight for v in VM_BENCH_VARIANTS)
+        sum(len(_variant_labels(v, include_nojit=not quick)) for v in VM_BENCH_VARIANTS)
         * len(QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS)
-        * (1 if quick else len(settings.concurrencies))
+        * len(_bench_concurrencies(settings, quick))
     )
     # mirror the clamps the guest script applies to the settings
     per_combo = (
@@ -196,36 +261,85 @@ build py315tjit --disable-gil --enable-experimental-jit=yes
 echo SETUP_OK
 """
 
-_VM_VENV_SH = """\
+_VM_REPO_GUARD_SH = """\
 set -eu
 if [ ! -d ~/asgi-webdav ]; then
     echo "repo copy missing; run 'vm sync-repo' first" >&2
     exit 1
 fi
-mkvenv() {
-    PY=$1; VENV=$2
-    if [ ! -x "$VENV/bin/python" ]; then
-        "$PY" -m venv "$VENV"
-        "$VENV/bin/pip" -q install --upgrade pip
-    fi
-    :
-    # test deps mirror requirements.d/test.txt minus pytest-cov (stripped
-    # on purpose: coverage's C extension may lack FT wheels)
-    "$VENV/bin/pip" -q install -e ~/asgi-webdav uvicorn \\
-        pytest pytest-asyncio pytest-mock requests icecream httpx
-    # three-tier optional deps: wheel -> source build -> skip (asyncio fallback)
-    "$VENV/bin/pip" -q install uvloop httptools \\
-        || "$VENV/bin/pip" -q --no-binary :all: install uvloop httptools \\
-        || echo "note: uvloop/httptools unavailable for $VENV"
-}
-mkvenv /opt/py315/bin/python3.15 ~/venv-py315
-mkvenv /opt/py315t/bin/python3.15t ~/venv-py315t
-mkvenv /opt/py315tjit/bin/python3.15t ~/venv-py315tjit
-echo VENV_OK
 """
 
 
+def _venv_sync_command(targets: Sequence[tuple[str, str]]) -> str:
+    args = " \\\n".join(f'    "{python}" "{venv}"' for python, venv in targets)
+    return "/opt/py315/bin/python3.15 -m tools.perf.tasks.venv_sync \\\n" f"{args}"
+
+
+def _venv_setup_script() -> str:
+    targets = tuple(variant.sync_target for variant in VM_BENCH_VARIANTS)
+    mkvenv_lines = "\n".join(
+        f"mkvenv {variant.build_python} ~/{variant.venv}"
+        for variant in VM_BENCH_VARIANTS
+    )
+    return (
+        f"{_VM_REPO_GUARD_SH}"
+        "mkvenv() {\n"
+        "    PY=$1; VENV=$2\n"
+        '    if [ ! -x "$VENV/bin/python" ]; then\n'
+        '        "$PY" -m venv "$VENV"\n'
+        '        "$VENV/bin/pip" -q install --upgrade pip\n'
+        "    fi\n"
+        "}\n"
+        f"{mkvenv_lines}\n"
+        "cd ~/asgi-webdav\n"
+        f"{_venv_sync_command(targets)}\n"
+        "echo VENV_OK\n"
+    )
+
+
+def _vm_venv_sync_script(targets: Sequence[tuple[str, str]]) -> str:
+    return (
+        f"{_VM_REPO_GUARD_SH}" "cd ~/asgi-webdav\n" f"{_venv_sync_command(targets)}\n"
+    )
+
+
+@contextmanager
+def _prepared_guest_script(
+    settings: Settings, script: str, *, name: str, remote: str
+) -> Iterator[str]:
+    stamp = int(time.time())
+    script_path = Path("/tmp") / f"perf-vm-{name}-{stamp}.sh"
+    script_path.write_text(script, encoding="utf-8")
+    try:
+        vm_cp_checked(script_path, remote, settings.vm_name)
+        yield remote
+    finally:
+        script_path.unlink(missing_ok=True)
+
+
+def _sync_vm_venvs(
+    settings: Settings, targets: Sequence[tuple[str, str]] | None = None
+) -> None:
+    selected = (
+        tuple(variant.sync_target for variant in VM_BENCH_VARIANTS)
+        if targets is None
+        else targets
+    )
+    script = _vm_venv_sync_script(selected)
+    with _prepared_guest_script(
+        settings, script, name="venv-sync", remote="/tmp/venv-sync.sh"
+    ) as remote:
+        result = run_argv(
+            guest_argv(settings.vm_name, ["bash", remote]),
+            timeout=VM_BUILD_TIMEOUT,
+        )
+    if result.returncode != 0 or "VENV_SYNC_OK" not in result.stdout:
+        msg = f"VM venv sync failed: {result.stdout[-2000:]}"
+        raise ToolError(msg)
+
+
 @vm.command()
+@keep_awake_command
 def setup() -> None:
     """Build GIL/FT/FT+JIT CPython 3.15 in the VM and create bench venvs."""
     settings = Settings.load()
@@ -255,7 +369,7 @@ def setup() -> None:
         click.echo(f"setup failed:\n{result.stdout[-3000:]}")
         sys.exit(2)
     venv_path = Path("/tmp") / f"perf-vm-venv-{stamp}.sh"
-    venv_path.write_text(_VM_VENV_SH, encoding="utf-8")
+    venv_path.write_text(_venv_setup_script(), encoding="utf-8")
     vm_cp_checked(venv_path, "/tmp/venv.sh", settings.vm_name)
     click.echo("creating venvs + installing project...")
     result = run_argv(
@@ -367,6 +481,7 @@ cd ~/asgi-webdav
 export TOOLS_PERF_FIXTURES_DIR=$HOME/perf/fixtures
 export TOOLS_PERF_DURATION={bench_duration}
 export TOOLS_PERF_REPEATS={bench_repeats}
+export TOOLS_PERF_CONCURRENCIES={bench_concurrencies}
 rm -f /tmp/perf-results-bench.tgz
 rm -rf vm-results/bench
 mkdir -p vm-results/bench
@@ -380,6 +495,7 @@ exit $FAILED
 @vm.command("compat")
 @click.option("--quick", is_flag=True, default=False)
 @click.option("--run-dir", default=None)
+@keep_awake_command
 def vm_compat(quick: bool, run_dir: str | None) -> None:
     """Run the compat suite inside the VM for GIL/FT/FT+JIT."""
     settings = Settings.load()
@@ -391,6 +507,7 @@ def vm_compat(quick: bool, run_dir: str | None) -> None:
         start_timeout=VM_TIMEOUT,
         probe_timeout=PROBE_TIMEOUT,
     )
+    _sync_vm_venvs(settings)
     the_run_dir = create_run_dir(settings, run_dir)
     the_run_dir.mkdir(parents=True, exist_ok=True)
     script = _VM_COMPAT_SH.format(quick_flag="--quick" if quick else "")
@@ -405,6 +522,7 @@ def vm_compat(quick: bool, run_dir: str | None) -> None:
 @vm.command("bench")
 @click.option("--quick", is_flag=True, default=False)
 @click.option("--run-dir", default=None)
+@keep_awake_command
 def vm_bench(quick: bool, run_dir: str | None) -> None:
     """Run the HTTP bench matrix inside the VM (GIL/FT/FT+JIT)."""
     settings = Settings.load()
@@ -416,28 +534,53 @@ def vm_bench(quick: bool, run_dir: str | None) -> None:
         start_timeout=VM_TIMEOUT,
         probe_timeout=PROBE_TIMEOUT,
     )
+    _sync_vm_venvs(settings)
     the_run_dir = create_run_dir(settings, run_dir)
     the_run_dir.mkdir(parents=True, exist_ok=True)
+    _clear_vm_bench_results(the_run_dir)
     quick_flag = "--quick" if quick else ""
     bench_lines = "\n".join(
         f"$HOME/{v.venv}/bin/python -m tools.perf.tasks.bench_one"
         f" {v.venv} {v.label} {quick_flag} || FAILED=1"
         for v in VM_BENCH_VARIANTS
     )
+    concurrencies = _bench_concurrencies(settings, quick)
     script = _VM_BENCH_SH.format(
         bench_duration=min(5.0, settings.duration),
         bench_repeats=min(3, settings.repeats),
+        bench_concurrencies=",".join(str(c) for c in concurrencies),
         bench_lines=bench_lines,
     )
     load_or_init_meta(the_run_dir, settings)
-    _run_vm_script_and_fetch(
+    run_result = _run_vm_script_and_fetch(
         settings,
         script,
         the_run_dir,
         "bench",
         timeout=vm_bench_timeout(settings, quick),
     )
-    write_bench_summary(the_run_dir, collect_bench_samples(the_run_dir))
+    samples = collect_bench_samples(the_run_dir)
+    write_bench_summary(the_run_dir, samples)
+    expected = expected_vm_bench_keys(settings, quick)
+    actual = frozenset(sample.key for sample in samples)
+    missing = expected - actual
+    missing_preview = sorted(missing)[:3]
+    failure: str | None = None
+    if not run_result.ok:
+        failure = run_result.error or "vm bench run failed"
+        if missing:
+            failure = (
+                f"{failure}; {len(missing)} expected sample(s) missing: "
+                f"{missing_preview}"
+            )
+    elif missing:
+        failure = (
+            f"vm bench incomplete: {len(missing)} expected sample(s) missing: "
+            f"{missing_preview}"
+        )
+    if failure is not None:
+        click.echo(f"vm bench failed: {failure}")
+        raise ToolError(failure)
     click.echo(f"vm bench done; summary: {the_run_dir / 'summary.md'}")
     from tools.perf.baseline import try_auto_save_baseline
 
@@ -446,71 +589,86 @@ def vm_bench(quick: bool, run_dir: str | None) -> None:
 
 def _run_vm_script_and_fetch(
     settings: Settings, script: str, run_dir: Path, kind: str, *, timeout: float
-) -> None:
-    stamp = int(time.time())
-    script_path = Path("/tmp") / f"perf-vm-{kind}-{stamp}.sh"
-    script_path.write_text(script, encoding="utf-8")
-    vm_cp_checked(script_path, f"/tmp/{kind}.sh", settings.vm_name)
-    try:
-        result = run_argv(
-            guest_argv(settings.vm_name, ["bash", f"/tmp/{kind}.sh"]),
-            timeout=timeout,
-            passthrough=True,
-        )
-    except ToolError as e:
-        # limactl timeout kills only the host client — the guest script
-        # keeps running as an orphan. reap it, then salvage whatever the
-        # completed variants already wrote into vm-results
-        click.echo(f"vm {kind}: guest run hit the {timeout}s timeout ({e})")
-        run_argv(
-            guest_argv(settings.vm_name, ["pkill", "-f", f"{kind}.sh"]),
-            timeout=60.0,
-        )
-        run_argv(
-            guest_argv(
-                settings.vm_name,
-                [
-                    "bash",
-                    "-c",
-                    f"tar czf /tmp/perf-results-{kind}.tgz"
-                    f" -C $HOME/asgi-webdav/vm-results {kind} || true",
-                ],
-            ),
-            timeout=120.0,
-        )
-        result = None
-    if result is not None and result.returncode != 0:
-        # with passthrough the output went straight to the console (stdout is
-        # None); only the exit code is available then
-        click.echo(f"vm {kind} reported failure (exit {result.returncode})")
-    # fetch results as a single tarball (the VM-side script packs it — args
-    # after `limactl shell --` get no guest shell, so $HOME must expand there)
-    tarball = f"/tmp/perf-results-{kind}.tgz"
-    local_tgz = run_dir / f"vm-fetch-{kind}.tgz"
-    vm_fetch_dir = run_dir / "vm-fetch"
-    shutil.rmtree(vm_fetch_dir, ignore_errors=True)
-    local_tgz.unlink(missing_ok=True)
-    try:
-        run_argv(
-            ["limactl", "cp", f"{settings.vm_name}:{tarball}", str(local_tgz)],
-            timeout=600.0,
-        )
-        import tarfile
-
-        if local_tgz.exists() and local_tgz.stat().st_size > 0:
-            with tarfile.open(local_tgz, "r:gz") as tar:
-                # each member stays under <kind>/... (packed with -C vm-results)
-                tar.extractall(path=vm_fetch_dir, filter="data")
-            _merge_vm_results(vm_fetch_dir / kind, run_dir, kind)
-            batch = archive_logs(run_dir / kind, skip_recent_seconds=0.0)
-            for failure in batch.failures:
-                warn_on_failure(failure)
+) -> VmRunResult:
+    timed_out = False
+    error: str | None = None
+    exit_code: int | None = None
+    fetched = False
+    with _prepared_guest_script(
+        settings, script, name=kind, remote=f"/tmp/{kind}.sh"
+    ) as remote:
+        try:
+            result = run_argv(
+                guest_argv(settings.vm_name, ["bash", remote]),
+                timeout=timeout,
+                passthrough=True,
+            )
+        except ToolError as e:
+            # limactl timeout kills only the host client — the guest script
+            # keeps running as an orphan. reap it, then salvage whatever the
+            # completed variants already wrote into vm-results
+            timed_out = True
+            error = f"vm {kind}: guest run hit the {timeout}s timeout ({e})"
+            click.echo(error)
+            run_argv(
+                guest_argv(settings.vm_name, ["pkill", "-f", f"{kind}.sh"]),
+                timeout=60.0,
+            )
+            run_argv(
+                guest_argv(
+                    settings.vm_name,
+                    [
+                        "bash",
+                        "-c",
+                        f"tar czf /tmp/perf-results-{kind}.tgz"
+                        f" -C $HOME/asgi-webdav/vm-results {kind} || true",
+                    ],
+                ),
+                timeout=120.0,
+            )
         else:
-            click.echo(f"vm {kind}: no results tarball fetched")
-    finally:
+            exit_code = result.returncode
+            if result.returncode != 0:
+                # with passthrough the output went straight to the console
+                # (stdout is None); only the exit code is available then
+                error = f"vm {kind} reported failure (exit {result.returncode})"
+                click.echo(error)
+        # fetch results as a single tarball (the VM-side script packs it — args
+        # after `limactl shell --` get no guest shell, so $HOME must expand there)
+        tarball = f"/tmp/perf-results-{kind}.tgz"
+        local_tgz = run_dir / f"vm-fetch-{kind}.tgz"
+        vm_fetch_dir = run_dir / "vm-fetch"
         shutil.rmtree(vm_fetch_dir, ignore_errors=True)
         local_tgz.unlink(missing_ok=True)
-        script_path.unlink(missing_ok=True)
+        try:
+            run_argv(
+                ["limactl", "cp", f"{settings.vm_name}:{tarball}", str(local_tgz)],
+                timeout=600.0,
+            )
+            import tarfile
+
+            if local_tgz.exists() and local_tgz.stat().st_size > 0:
+                with tarfile.open(local_tgz, "r:gz") as tar:
+                    # each member stays under <kind>/... (packed with -C vm-results)
+                    tar.extractall(path=vm_fetch_dir, filter="data")
+                _merge_vm_results(vm_fetch_dir / kind, run_dir, kind)
+                batch = archive_logs(run_dir / kind, skip_recent_seconds=0.0)
+                for failure in batch.failures:
+                    warn_on_failure(failure)
+                fetched = True
+            else:
+                click.echo(f"vm {kind}: no results tarball fetched")
+        finally:
+            shutil.rmtree(vm_fetch_dir, ignore_errors=True)
+            local_tgz.unlink(missing_ok=True)
+    if not fetched and error is None:
+        error = f"vm {kind}: no results tarball fetched"
+    return VmRunResult(
+        exit_code=exit_code,
+        timed_out=timed_out,
+        tarball_fetched=fetched,
+        error=error,
+    )
 
 
 def _merge_vm_results(local_dir: Path, run_dir: Path, kind: str) -> None:
@@ -528,6 +686,7 @@ def _merge_vm_results(local_dir: Path, run_dir: Path, kind: str) -> None:
 
 @vm.command()
 @click.option("--duration", type=float, default=15.0)
+@keep_awake_command
 def perf(duration: float) -> None:
     """perf-record the py315 server during a PROPFIND load (needs linux-perf)."""
     settings = Settings.load()
@@ -539,6 +698,7 @@ def perf(duration: float) -> None:
         start_timeout=VM_TIMEOUT,
         probe_timeout=PROBE_TIMEOUT,
     )
+    _sync_vm_venvs(settings, (_VM_PERF_VARIANT.sync_target,))
     script = f"""\
 set -eu
 cd ~/asgi-webdav
@@ -556,7 +716,7 @@ prefix = "/fs"
 uri = "file://$HOME/perf/fixtures/fs"
 ignore_property_extra = false
 EOF
-PY=$HOME/venv-py315/bin/python
+PY=$HOME/{_VM_PERF_VARIANT.venv}/bin/python
 PYTHONPERFSUPPORT=1 perf record -F 199 -g -o vm-results/perf/perf.data \\
     -- $PY -m profiling.sampling run -m -r 5khz -d {duration} -a --binary \\
     -o vm-results/perf/profile.bin asgi_webdav -c /tmp/perf-config.toml \\

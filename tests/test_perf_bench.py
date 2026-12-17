@@ -21,6 +21,7 @@ from tools.perf.loadgen import (
 )
 from tools.perf.settings import Settings
 from tools.perf.summary import load_summary, write_bench_summary
+from tools.perf.tasks import bench_one as bench_one_task
 from tools.perf.workloads import WORKLOAD_TABLE, Workload
 
 
@@ -330,3 +331,120 @@ def test_stall_detection_reads_compressed_log(
     assert data["slow_callbacks"] == 2
     assert data["worst_callback_s"] == 0.25
     assert data["verdict"] == "blocking calls suspected"
+
+
+def _sample(label: str) -> BenchSample:
+    return BenchSample(
+        label,
+        "base",
+        "unit",
+        1,
+        1.0,
+        None,
+        None,
+        1,
+        0,
+        1.0,
+        0.0,
+        "driver",
+    )
+
+
+def _patch_bench_one(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    free_threaded: bool = False,
+    jit_build: bool = False,
+    nojit_available: bool = True,
+    produce_samples: bool = True,
+) -> list[tuple[str, dict[str, str] | None]]:
+    probe_calls: list[tuple[str, dict[str, str] | None]] = []
+
+    def fake_probe(
+        label: str, path: str, *, env_extra: dict[str, str] | None = None
+    ) -> Any:
+        probe_calls.append((label, env_extra))
+        if label.endswith("-nojit"):
+            return SimpleNamespace(
+                available=nojit_available,
+                label=label,
+                free_threaded=True,
+                jit_build=False,
+                reason="nojit missing",
+            )
+        return SimpleNamespace(
+            available=True,
+            label=label,
+            free_threaded=free_threaded,
+            jit_build=jit_build,
+            reason="",
+        )
+
+    def fake_run(ctx: BenchContext, interp: Any, *args: Any, **kwargs: Any) -> None:
+        if not produce_samples:
+            return
+        workloads = kwargs["workloads"]
+        concurrencies = kwargs["concurrencies"]
+        total = len(workloads) * len(concurrencies)
+        ctx.samples.extend(_sample(str(interp.label)) for _ in range(total))
+
+    monkeypatch.setattr(Settings, "load", lambda: _settings())
+    monkeypatch.setattr(bench_one_task, "ensure_fixtures", lambda *a, **k: None)
+    monkeypatch.setattr(bench_one_task, "probe_interpreter", fake_probe)
+    monkeypatch.setattr(bench_one_task, "run_bench_for_interpreter", fake_run)
+    return probe_calls
+
+
+def test_bench_one_quick_requires_complete_samples(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert bench_one_task.main(["bench_one"]) == 2
+    capsys.readouterr()
+
+    _patch_bench_one(monkeypatch)
+    assert (
+        bench_one_task.main(["bench_one", "venv-py315", "py315-lima", "--quick"]) == 0
+    )
+    assert "samples written" in capsys.readouterr().out
+
+    _patch_bench_one(monkeypatch, produce_samples=False)
+    assert (
+        bench_one_task.main(["bench_one", "venv-py315", "py315-lima", "--quick"]) == 1
+    )
+    assert "incomplete matrix" in capsys.readouterr().out
+
+
+def test_bench_one_jit_requires_nojit_control_samples(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    probe_calls = _patch_bench_one(monkeypatch, free_threaded=True, jit_build=True)
+    assert bench_one_task.main(["bench_one", "venv-py315tjit", "py315tjit-lima"]) == 0
+    assert len(probe_calls) == 2
+    assert probe_calls[1] == ("py315tjit-lima-nojit", {"PYTHON_JIT": "0"})
+    capsys.readouterr()
+
+    _patch_bench_one(
+        monkeypatch,
+        free_threaded=True,
+        jit_build=True,
+        nojit_available=False,
+    )
+    assert bench_one_task.main(["bench_one", "venv-py315tjit", "py315tjit-lima"]) == 1
+    output = capsys.readouterr().out
+    assert "nojit probe failed" in output
+    assert "incomplete matrix" in output
+
+
+def test_bench_one_unavailable_interpreter(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake_probe(
+        label: str, path: str, *, env_extra: dict[str, str] | None = None
+    ) -> Any:
+        return SimpleNamespace(available=False, reason="missing interpreter")
+
+    monkeypatch.setattr(Settings, "load", lambda: _settings())
+    monkeypatch.setattr(bench_one_task, "ensure_fixtures", lambda *a, **k: None)
+    monkeypatch.setattr(bench_one_task, "probe_interpreter", fake_probe)
+    assert bench_one_task.main(["bench_one", "venv-py315", "py315-lima"]) == 1
+    assert "interpreter probe failed" in capsys.readouterr().out

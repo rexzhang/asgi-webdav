@@ -56,8 +56,10 @@ def main(argv: list[str]) -> int:
         warmup=warmup,
     )
 
+    expected = len(workloads) * len(concurrencies)
     # FT+JIT A/B: same build with the JIT switched off at runtime
     if interp.free_threaded and interp.jit_build and not quick:
+        expected *= 2
         nojit = probe_interpreter(
             f"{label}-nojit", sys.executable, env_extra={"PYTHON_JIT": "0"}
         )
@@ -75,6 +77,12 @@ def main(argv: list[str]) -> int:
         else:
             print(f"vm_bench_one: nojit probe failed: {nojit.reason}")
 
+    if len(ctx.samples) != expected:
+        print(
+            f"bench_one: incomplete matrix: {len(ctx.samples)}/{expected} "
+            f"samples written under {run_dir}"
+        )
+        return 1
     print(f"bench_one: {len(ctx.samples)} samples written under {run_dir}")
     return 0
 

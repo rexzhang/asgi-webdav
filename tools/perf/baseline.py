@@ -292,6 +292,14 @@ def try_auto_save_baseline(run_dir: Path) -> None:
 
     Failures are reported but never fail the measurement itself.
     """
+    try:
+        summary_samples = load_summary(run_dir)
+    except (ToolError, OSError, json.JSONDecodeError) as e:
+        click.echo(f"baseline auto-save skipped: {e}")
+        return
+    if not summary_samples or not collect_bench_samples(run_dir):
+        click.echo(f"baseline auto-save skipped (no bench samples): {run_dir}")
+        return
     name = auto_baseline_name()
     try:
         target, name = save_baseline(Settings.load(), run_dir, name, force=False)

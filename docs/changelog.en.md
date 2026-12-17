@@ -17,6 +17,9 @@
     - perf(tools): compress performance test logs after server exit
         - stream .log files into .log.gz, keep stall/log readers archive-aware, and exclude logs from baseline snapshots
         - make VM result merges binary-safe with temporary directory cleanup, and add tools.perf logs compress for existing host logs
+    - fix(tools): guard perf runs against invalid baselines and stale venvs
+        - require complete expected VM bench samples before auto-saving a baseline and fail the command on incomplete runs
+        - hold a macOS caffeinate assertion during measurements and sync host/VM venv dependencies before each run
 - Template system:
     - feat: whole-server template system — configurable Jinja2 HTML templates for the directory browser, 401 error page, and admin pages
     - feat: `template_dir` config (env `WEBDAV_TEMPLATE_DIR`, CLI `--template-dir`) overrides bundled templates per file, with custom-dir-first resolution and bundled fallback

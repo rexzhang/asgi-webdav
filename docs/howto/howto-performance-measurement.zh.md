@@ -35,6 +35,8 @@
 
 ## 3. 工具使用
 
+所有测量命令（`bench`、`compat`、`micro`、`inproc`、`profile`、`run`、`vm setup`、`vm compat`、`vm bench`、`vm perf`）在 macOS 运行时会自动启动 `caffeinate -dims` 保持唤醒；`caffeinate` 不能阻止合盖触发的 clamshell sleep，测量时应接通电源并保持开盖或外接显示。每次测试开始前，工具会按 `pyproject.toml` 与 requirements 声明的依赖指纹检查并同步宿主机或 VM 的选定 venv，缺失依赖会先安装，安装或导入检查失败则直接中止而不进入测试；首次同步或依赖变更后的同步可能较慢。
+
 ```bash
 # 前置检查（解释器矩阵 / oha / lima / Tachyon 权限）
 .venv/bin/python -m tools.perf preflight
@@ -99,7 +101,7 @@
 
 服务器日志在被测进程退出后自动归档为 `.log.gz` 并删除原始 `.log`；`.log.gz` 可直接用 `gzip -dc` 或 `zcat` 查看，`bench` 的 stall 解析等读取路径透明支持两种格式。`logs compress` 递归压缩宿主 `output/perf` 下的历史 `.log`（可传 `PATH` 指定目录），默认跳过最近 60 秒内修改的文件以防碰到活跃任务，`--force` 关闭该保护，`--min-size` 按字节过滤小文件，`--dry-run` 只报告候选数量和原始字节；命令不进入 Lima VM guest，且应在确认无性能任务运行时执行。
 
-`vm compat` / `vm bench` 的结果经 `limactl cp` 取回并以二进制方式合并进同一 run 目录（标签带 `-lima` 后缀），`--run-dir` 可把多腿结果合并到一次 run；`.log.gz` 原样保留，合并后残留的原始 `.log` 会兜底归档为 `.log.gz`。本地 `vm-fetch` 目录与临时 `vm-fetch-*.tgz` 在成功和失败路径都会清理，guest 的 `vm-results` 由下一轮覆盖。
+`vm compat` / `vm bench` 的结果经 `limactl cp` 取回并以二进制方式合并进同一 run 目录（标签带 `-lima` 后缀），`--run-dir` 可把多腿结果合并到一次 run；`.log.gz` 原样保留，合并后残留的原始 `.log` 会兜底归档为 `.log.gz`。本地 `vm-fetch` 目录与临时 `vm-fetch-*.tgz` 在成功和失败路径都会清理，guest 的 `vm-results` 由下一轮覆盖。`vm compat`、`vm bench`、`vm perf` 开始前会在 guest 检查并同步所需 venv，依赖缺失或同步失败会中止测试；VM 代码来源仍需先执行 `vm sync-repo`。
 
 ### `TOOLS_PERF_*` 环境变量（repo 根 `.env` > 进程环境 > 默认值）
 
@@ -243,7 +245,7 @@ releases html 的图文由 `render_release_metric_svgs`（每解释器×变体�
 
 ## 8. baseline 与 compare 机制
 
-- 基线自动保存：`run` 与 `vm bench` 结束时自动把该时刻的 run 目录快照存为基线，命名规则为 `时间-短githash`（如 `20261011-162148-3b150a7`）；`baseline save --name` 可手动命名。
+- 基线自动保存：`run` 与 `vm bench` 结束时自动把该时刻的 run 目录快照存为基线，命名规则为 `时间-短githash`（如 `20261011-162148-3b150a7`）；`baseline save --name` 可手动命名。`vm bench` 仅在 VM 执行成功、结果取回成功且期望样本键完整时才自动保存；失败或样本不完整时仍写出可诊断的 summary，但不保存基线并以非零码退出。`try_auto_save_baseline` 遇到零样本也会跳过。
 - output 库基线只存轻量 JSON/md 工件（不含 raw 采样和 `.log`/`.log.gz` 日志），完整数据保留在原 run 目录；`baseline save` 重名需 `--force`。
 - 名字解析 repo 优先：`compare --baseline current` 与 `baseline show current` 都指向库内基线，output 库同名条目被遮蔽（`baseline list` 以 origin 列区分两者）。
 - `baseline remove` 拒绝库内基线（删除是 git 操作）；`baseline plot` 趋势只统计 output 库（库内 current 本是某条 output 基线的副本，重复计点无意义）。

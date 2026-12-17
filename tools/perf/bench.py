@@ -30,6 +30,9 @@ def _optional_float(value: object) -> float | None:
     return None if value is None else float(value)  # type: ignore[arg-type]
 
 
+BenchSampleKey = tuple[str, str, str, int]
+
+
 @dataclass
 class BenchSample:
     interpreter: str
@@ -54,7 +57,7 @@ class BenchSample:
     mismatches: int = 0
 
     @property
-    def key(self) -> tuple[str, str, str, int]:
+    def key(self) -> BenchSampleKey:
         return (self.interpreter, self.variant, self.workload, self.concurrency)
 
     def to_dict(self) -> dict[str, Any]:
