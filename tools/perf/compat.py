@@ -123,8 +123,8 @@ def collect_compat_entries(run_dir: Path) -> dict[str, dict[str, Any]]:
 
 def write_compat_summary(run_dir: Path, entries: dict[str, dict[str, Any]]) -> None:
     lines = [
-        "| interpreter | pytest | smoke errors | loop | FT | gil_enabled | jit_build |",
-        "|---|---|---:|---|---|---|---|",
+        "| interpreter | pytest | smoke errors | loop | FT | gil_enabled |",
+        "|---|---|---:|---|---|---|",
     ]
     for label, data in entries.items():
         pytest_part = data.get("pytest", {})
@@ -147,7 +147,7 @@ def write_compat_summary(run_dir: Path, entries: dict[str, dict[str, Any]]) -> N
         lines.append(
             f"| {label} | {pytest_cell} | {smoke_errors} "
             f"| {smoke.get('event_loop', '?')} | {meta.get('free_threaded', '?')} "
-            f"| {meta.get('gil_enabled', '?')} | {meta.get('jit_build', '?')} |"
+            f"| {meta.get('gil_enabled', '?')} |"
         )
     (run_dir / "compat").mkdir(parents=True, exist_ok=True)
     (run_dir / "compat" / "summary.md").write_text(

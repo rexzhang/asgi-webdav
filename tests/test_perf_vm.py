@@ -17,6 +17,7 @@ from tools.perf import awake as awake_module
 from tools.perf import baseline as baseline_module
 from tools.perf import vm as vm_module
 from tools.perf.bench import BenchSample, BenchSampleKey
+from tools.perf.compat import write_compat_summary
 from tools.perf.logs import LogArchiveResult, LogBatchResult
 from tools.perf.settings import Settings
 from tools.perf.vm import (
@@ -27,7 +28,6 @@ from tools.perf.vm import (
     _merge_vm_results,
     _run_vm_script_and_fetch,
     _sync_vm_venvs,
-    _variant_labels,
     _vm_venv_sync_script,
     expected_vm_bench_keys,
     vm_bench_timeout,
@@ -35,10 +35,25 @@ from tools.perf.vm import (
 from tools.perf.workloads import DEFAULT_WORKLOADS, QUICK_WORKLOADS
 
 FIRST_VARIANT = VM_BENCH_VARIANTS[0]
-TJIT_VARIANT = next(variant for variant in VM_BENCH_VARIANTS if variant.nojit_control)
 VM_LABELS = tuple(variant.label for variant in VM_BENCH_VARIANTS)
 SAMPLE_WORKLOAD = "get-4k"
 HOST_LABEL = "py315"
+EXPECTED_VM_VARIANTS: tuple[tuple[str, str, str], ...] = (
+    ("venv-py315", "py315-lima", "/opt/py315/bin/python3.15"),
+    ("venv-py315t", "py315t-lima", "/opt/py315t/bin/python3.15t"),
+)
+SETUP_SCRIPT_PREFIX = "/tmp/perf-vm-setup-"
+SETUP_SCRIPT_SUFFIX = ".sh"
+SETUP_SCRIPT_REMOTE = "/tmp/setup.sh"
+VENV_SCRIPT_REMOTE = "/tmp/venv.sh"
+SETUP_STDOUT = "SETUP_OK\nVENV_OK\n"
+VM_SETUP_DONE = "vm setup complete (GIL/FT)"
+COMPAT_EVENT_LOOP = "uvloop"
+COMPAT_ONE_COMMAND = "compat_one"
+COMPAT_SUMMARY_HEADER = (
+    "| interpreter | pytest | smoke errors | loop | FT | gil_enabled |"
+)
+COMPAT_SUMMARY_SEPARATOR = "|---|---|---:|---|---|---|"
 
 
 def _write_tar(path: Path, entries: dict[str, bytes]) -> None:
@@ -324,26 +339,16 @@ def test_vm_run_result_ok_property() -> None:
 def test_expected_vm_bench_keys_quick_and_full() -> None:
     quick = expected_vm_bench_keys(_settings(), True)
     assert len(quick) == len(VM_BENCH_VARIANTS) * len(QUICK_WORKLOADS)
-    assert all("nojit" not in key[0] for key in quick)
+    assert all(key[0] in VM_LABELS for key in quick)
 
     full = expected_vm_bench_keys(_settings((1, 4)), False)
-    full_variant_count = len(VM_BENCH_VARIANTS) + sum(
-        1 for variant in VM_BENCH_VARIANTS if variant.nojit_control
-    )
-    assert len(full) == full_variant_count * len(DEFAULT_WORKLOADS) * 2
-    assert (f"{TJIT_VARIANT.label}-nojit", "base", SAMPLE_WORKLOAD, 1) in full
+    assert len(full) == len(VM_BENCH_VARIANTS) * len(DEFAULT_WORKLOADS) * 2
     assert isinstance(next(iter(full)), tuple)
-    key: BenchSampleKey = (TJIT_VARIANT.label, "base", DEFAULT_WORKLOADS[0], 1)
+    key: BenchSampleKey = (VM_LABELS[-1], "base", DEFAULT_WORKLOADS[0], 1)
     assert len(key) == 4
 
 
-def test_variant_labels_and_bench_concurrencies() -> None:
-    assert _variant_labels(FIRST_VARIANT, include_nojit=True) == (FIRST_VARIANT.label,)
-    assert _variant_labels(TJIT_VARIANT, include_nojit=True) == (
-        TJIT_VARIANT.label,
-        f"{TJIT_VARIANT.label}-nojit",
-    )
-    assert _variant_labels(TJIT_VARIANT, include_nojit=False) == (TJIT_VARIANT.label,)
+def test_bench_concurrencies() -> None:
     assert _bench_concurrencies(_settings((2, 8)), True) == (1,)
     assert _bench_concurrencies(_settings((2, 8)), False) == (2, 8)
 
@@ -355,16 +360,13 @@ def test_vm_bench_timeout_quick_and_full_combos(
     monkeypatch.setattr(vm_module, "_FIXED_OVERHEAD_S", 0.0)
     monkeypatch.setattr(vm_module, "_PER_COMBO_OVERHEAD_S", 0.0)
     settings = _settings((1, 4))
-    full_variant_count = len(VM_BENCH_VARIANTS) + sum(
-        1 for variant in VM_BENCH_VARIANTS if variant.nojit_control
-    )
     per_combo_quick = 2.0
     per_combo_full = (1 + min(3, settings.repeats)) * min(5.0, settings.duration)
     assert vm_bench_timeout(settings, True) == (
         len(VM_BENCH_VARIANTS) * len(QUICK_WORKLOADS) * per_combo_quick
     )
     assert vm_bench_timeout(settings, False) == (
-        full_variant_count
+        len(VM_BENCH_VARIANTS)
         * len(DEFAULT_WORKLOADS)
         * len(settings.concurrencies)
         * per_combo_full
@@ -477,7 +479,7 @@ def test_vm_bench_rejects_missing_samples(
         *,
         timeout: float,
     ) -> VmRunResult:
-        _write_quick_samples(run_dir, skip={(TJIT_VARIANT.label, SAMPLE_WORKLOAD)})
+        _write_quick_samples(run_dir, skip={(VM_LABELS[-1], SAMPLE_WORKLOAD)})
         return VmRunResult(exit_code=0, timed_out=False, tarball_fetched=True)
 
     _, saved = _prepare_vm_bench(monkeypatch, tmp_path, runner)
@@ -487,7 +489,7 @@ def test_vm_bench_rejects_missing_samples(
     message = str(result.exception)
     assert "incomplete" in message
     assert "expected sample(s) missing" in message
-    assert TJIT_VARIANT.label in message
+    assert VM_LABELS[-1] in message
     assert saved == []
 
 
@@ -642,22 +644,74 @@ def test_vm_compat_syncs_venvs_before_running(
     assert (run_dir / "compat" / "summary.md").is_file()
 
 
+def test_vm_setup_runs_scripts_and_reports_completion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings()
+    calls: list[list[str]] = []
+    monkeypatch.setattr(Settings, "load", lambda: settings)
+    monkeypatch.setattr(vm_module, "ensure_vm", lambda *args, **kwargs: None)
+    monkeypatch.setattr(awake_module, "keep_awake", lambda: nullcontext())
+    monkeypatch.setattr(vm_module, "vm_cp_checked", lambda *args, **kwargs: None)
+    monkeypatch.setattr(vm_module, "guest_argv", lambda vm, args: ["guest", *args])
+
+    def fake_run(argv: list[str], **kwargs: Any) -> Any:
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout=SETUP_STDOUT)
+
+    monkeypatch.setattr(vm_module, "run_argv", fake_run)
+    result = CliRunner().invoke(vm_module.vm, ["setup"])
+    assert result.exit_code == 0, result.output
+    assert VM_SETUP_DONE in result.output
+    copy_call = calls[0]
+    assert copy_call[:2] == ["limactl", "cp"]
+    assert copy_call[2].startswith(SETUP_SCRIPT_PREFIX)
+    assert copy_call[2].endswith(SETUP_SCRIPT_SUFFIX)
+    assert copy_call[3] == f"{settings.vm_name}:{SETUP_SCRIPT_REMOTE}"
+    assert calls[1:] == [
+        ["guest", "bash", SETUP_SCRIPT_REMOTE],
+        ["guest", "bash", VENV_SCRIPT_REMOTE],
+    ]
+
+
+def test_write_compat_summary_renders_probe_columns(tmp_path: Path) -> None:
+    entries = {
+        FIRST_VARIANT.label: {
+            "probe": {"free_threaded": False, "gil_enabled": True},
+            "pytest": {"exit_code": 0, "passed": 1},
+            "smoke": {"event_loop": COMPAT_EVENT_LOOP},
+        }
+    }
+    write_compat_summary(tmp_path, entries)
+    lines = (
+        (tmp_path / "compat" / "summary.md").read_text(encoding="utf-8").splitlines()
+    )
+    assert lines == [
+        COMPAT_SUMMARY_HEADER,
+        COMPAT_SUMMARY_SEPARATOR,
+        f"| {FIRST_VARIANT.label} | ok | 0 | {COMPAT_EVENT_LOOP} | False | True |",
+    ]
+
+
 def test_clear_vm_bench_results_removes_old_vm_samples(tmp_path: Path) -> None:
-    for label in (
-        FIRST_VARIANT.label,
-        f"{TJIT_VARIANT.label}-nojit",
-        HOST_LABEL,
-    ):
+    for label in (*VM_LABELS, HOST_LABEL):
         _write_sample(tmp_path, label, SAMPLE_WORKLOAD)
     _clear_vm_bench_results(tmp_path)
-    assert not (tmp_path / "bench" / FIRST_VARIANT.label).exists()
-    assert not (tmp_path / "bench" / f"{TJIT_VARIANT.label}-nojit").exists()
+    for label in VM_LABELS:
+        assert not (tmp_path / "bench" / label).exists()
     assert (tmp_path / "bench" / HOST_LABEL).exists()
 
 
 def test_vm_venv_targets_and_setup_script_derive_from_variants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    assert (
+        tuple(
+            (variant.venv, variant.label, variant.build_python)
+            for variant in VM_BENCH_VARIANTS
+        )
+        == EXPECTED_VM_VARIANTS
+    )
     setup_script = vm_module._venv_setup_script()
     for variant in VM_BENCH_VARIANTS:
         python, venv = variant.sync_target
@@ -679,6 +733,11 @@ def test_vm_venv_targets_and_setup_script_derive_from_variants(
     monkeypatch.setattr(vm_module, "run_argv", fake_run)
     _sync_vm_venvs(_settings())
     assert captured
-    for variant in VM_BENCH_VARIANTS:
-        python, venv = variant.sync_target
-        assert f'"{python}" "{venv}"' in captured[0]
+    for venv, label, build_python in EXPECTED_VM_VARIANTS:
+        assert f'"$HOME/{venv}/bin/python" "$HOME/{venv}"' in captured[0]
+        assert f"{build_python} -c" in vm_module._VM_SETUP_SH
+        assert label in vm_module._VM_COMPAT_SH
+    assert captured[0].count('"$HOME/') == 2 * len(EXPECTED_VM_VARIANTS)
+    assert vm_module._VM_COMPAT_SH.count(COMPAT_ONE_COMMAND) == len(
+        EXPECTED_VM_VARIANTS
+    )

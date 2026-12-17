@@ -6,7 +6,7 @@
     "git_dirty": false,
     "project_version": "2.3.0"
   },
-  "samples_count": 162,
+  "samples_count": 108,
   "saved_at": "2026-12-17T18:29:31+08:00",
   "schema_version": 1,
   "source_run": "output/perf/run-20261217-163903"

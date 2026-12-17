@@ -1,4 +1,4 @@
-"""Interpreter discovery and JIT/free-threading probing."""
+"""Interpreter discovery and free-threading probing."""
 
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ class Interpreter:
     uvloop: bool = False
     httptools: bool = False
     profiling_pkg: bool = False
-    jit_build: bool = False
     env_extra: dict[str, str] = field(default_factory=dict)
     reason: str = ""
 
@@ -40,7 +39,6 @@ class Interpreter:
             "uvloop": self.uvloop,
             "httptools": self.httptools,
             "profiling_pkg": self.profiling_pkg,
-            "jit_build": self.jit_build,
             "env_extra": self.env_extra,
             "reason": self.reason,
         }
@@ -56,11 +54,6 @@ try:
     data["gil_enabled"] = sys._is_gil_enabled()
 except Exception:
     data["gil_enabled"] = None
-try:
-    # 3.15+: sys._jit exposes is_available()/is_enabled()/is_active()
-    data["jit_enabled"] = bool(sys._jit.is_enabled())
-except Exception:
-    data["jit_enabled"] = None
 for name in ("aiofiles", "uvloop", "httptools", "uvicorn", "profiling.sampling"):
     try:
         __import__(name)
@@ -105,42 +98,7 @@ def probe_interpreter(
     interp.uvloop = bool(data.get("uvloop"))
     interp.httptools = bool(data.get("httptools"))
     interp.profiling_pkg = bool(data.get("profiling_sampling"))
-    jit_from_probe = data.get("jit_enabled")
-    if jit_from_probe is not None:
-        interp.jit_build = bool(jit_from_probe)
-    else:
-        interp.jit_build = _detect_jit_build(interp)
     return interp
-
-
-def _detect_jit_build(interp: Interpreter) -> bool:
-    """Distinguish a JIT-enabled build by timing a loop with PYTHON_JIT on/off.
-
-    On non-JIT builds both runs are equal; on JIT builds the flag changes the
-    execution mode. Verified empirically and recorded in meta.
-    """
-    code = (
-        "import time; s = 0; t0 = time.perf_counter(); "
-        "for i in range(600_000): s += i * i; "
-        "print(f'{time.perf_counter() - t0:.4f}')"
-    )
-    base_env = {**scrub_child_env(), **interp.env_extra}
-    timings: list[float] = []
-    for flag in ("0", "1"):
-        best = float("inf")
-        for _ in range(2):
-            env = {**base_env, "PYTHON_JIT": flag}
-            result = run_argv([str(interp.path), "-c", code], timeout=60, env=env)
-            if result.returncode != 0:
-                return False
-            try:
-                best = min(best, float(result.stdout.strip().splitlines()[-1]))
-            except (ValueError, IndexError):
-                return False
-        timings.append(best)
-    if timings[0] <= 0:
-        return False
-    return timings[0] / timings[1] > 1.05
 
 
 def discover_interpreters(

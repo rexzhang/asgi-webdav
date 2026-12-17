@@ -1,11 +1,11 @@
 """Python-version comparison charts for asgi-webdav from existing measurements.
 
-"Version" means the execution-mode matrix {3.14, 3.15} x {gil, nogil,
-nogil+jit}. Only part of the matrix was measured, so comparisons run on two
-same-OS planes (never cross-OS):
+"Version" means the execution-mode matrix {3.14, 3.15} x {gil, nogil}.
+Only part of the matrix was measured, so comparisons run on two same-OS
+planes (never cross-OS):
 
 - version axis (macOS): 3.14 gil vs 3.15 gil
-- execution-mode axis (Linux/lima): 3.15 gil vs nogil vs nogil+jit
+- execution-mode axis (Linux/lima): 3.15 gil vs nogil
 
 Reads (no new measurements, no repo code changes):
 - bench samples: the repo baseline's summary.json (+ meta.json / compat/*.json
@@ -91,14 +91,11 @@ NEW_LABEL = "py315"  # 3.15 gil (macOS)
 LIMA_FLAVORS: tuple[tuple[str, str], ...] = (
     ("py315-lima", "gil"),
     ("py315t-lima", "nogil"),
-    ("py315tjit-lima", "nogil+jit"),
 )
-NOJIT_LABEL = "py315tjit-lima-nojit"
 
 COLOR_314_GIL = PALETTE[0]  # #1f77b4
 COLOR_315_GIL = PALETTE[1]  # #d62728 — same entity, same hue on both axes
 COLOR_315_NOGIL = PALETTE[3]  # #ff7f0e
-COLOR_315_NOGIL_JIT = PALETTE[4]  # #9467bd
 COLOR_FASTER = PALETTE[2]  # micro: ratio < 1
 COLOR_SLOWER = PALETTE[1]  # micro: ratio > 1
 INK, INK_2, INK_3, GRID = "#333333", "#666666", "#999999", "#dddddd"
@@ -107,10 +104,12 @@ UNSTABLE_MARK = " *"
 PANEL_W, PANEL_H = 430, 240
 MARGIN_L, MARGIN_B = 62, 34
 COLS = 3
+VERSION_MATRIX = "{3.14, 3.15} x {gil, nogil}"
+SAME_OS_PLANES = "same-OS planes only"
 MATRIX_NOTE = (
     "measured matrix — 3.14 gil: macOS only · 3.15 gil: macOS + Linux · "
-    "3.15 nogil / nogil+jit: Linux only (macOS has no free-threaded build; "
-    "3.14 nogil/jit never measured)"
+    "3.15 nogil: Linux only (macOS has no free-threaded build; "
+    "3.14 nogil never measured)"
 )
 
 
@@ -241,9 +240,7 @@ def _load_json(path: Path) -> dict[str, Any]:
     return dict(json.loads(path.read_text(encoding="utf-8")))
 
 
-def _flavor_short(free_threaded: bool, jit_build: Any) -> str:
-    if free_threaded and jit_build:
-        return "nogil+jit"
+def _flavor_short(free_threaded: bool) -> str:
     return "nogil" if free_threaded else "gil"
 
 
@@ -256,9 +253,7 @@ def _load_flavors(baseline_dir: Path) -> dict[str, Flavor]:
         label = str(entry.get("label") or "")
         flavors[label] = Flavor(
             label=label,
-            short=_flavor_short(
-                bool(entry.get("free_threaded")), entry.get("jit_build")
-            ),
+            short=_flavor_short(bool(entry.get("free_threaded"))),
             version=str(entry.get("version") or ""),
         )
     for label, _ in LIMA_FLAVORS:
@@ -267,9 +262,7 @@ def _load_flavors(baseline_dir: Path) -> dict[str, Flavor]:
         probe = _load_json(baseline_dir / "compat" / f"{label}.json").get("probe", {})
         flavors[label] = Flavor(
             label=label,
-            short=_flavor_short(
-                bool(probe.get("free_threaded")), probe.get("jit_build")
-            ),
+            short=_flavor_short(bool(probe.get("free_threaded"))),
             version=str(probe.get("version") or ""),
         )
     return flavors
@@ -351,7 +344,6 @@ def collect(inputs: PyVersionsInputs) -> VersionsData:
     lima_cells: dict[tuple[str, int], dict[str, BenchSample]] = {}
     lima_labels = {label for label, _ in LIMA_FLAVORS}
     non_base = 0
-    nojit = 0
     for s in baseline_samples:
         if s.interpreter in (OLD_LABEL, NEW_LABEL):
             if repin and s.interpreter == OLD_LABEL:
@@ -363,9 +355,6 @@ def collect(inputs: PyVersionsInputs) -> VersionsData:
             continue
         if s.variant != "base":
             non_base += 1
-            continue
-        if s.interpreter == NOJIT_LABEL:
-            nojit += 1  # JIT A/B control leg — out of scope for this chart
             continue
         if s.interpreter in lima_labels:
             lima_cells.setdefault((s.workload, s.concurrency), {})[s.interpreter] = s
@@ -379,10 +368,6 @@ def collect(inputs: PyVersionsInputs) -> VersionsData:
         pair_cells.setdefault((s.workload, s.concurrency), {})[s.interpreter] = s
     if non_base:
         warnings.append(f"{non_base} non-base variant sample(s) ignored")
-    if nojit:
-        warnings.append(
-            f"{nojit} {NOJIT_LABEL} sample(s) excluded (JIT on/off control; use compare)"
-        )
     if repin:
         warnings.append(
             "version axis is a cross-day comparison: 3.14 retested with pinned "
@@ -706,13 +691,12 @@ def render_metric_svg(data: VersionsData, metric: str) -> str:
     )
     cursor += 22
 
-    # plane 2 — execution-mode axis on Linux: 3.15 gil vs nogil vs nogil+jit
+    # plane 2 — execution-mode axis on Linux: 3.15 gil vs nogil
     top0 = _section_header(
         parts,
         cursor,
         f"execution-mode axis (Linux/lima) — CPython {data.lima_version}",
-        "3.15 gil vs nogil vs nogil+jit · no 3.14 nogil/jit data exists — "
-        "planes are never compared cross-OS",
+        f"3.15 gil vs nogil · no 3.14 nogil data exists — {SAME_OS_PLANES}",
     )
 
     def b_values(w: str, c: int) -> list[tuple[float | None, bool]] | None:
@@ -732,7 +716,6 @@ def render_metric_svg(data: VersionsData, metric: str) -> str:
         (
             ("3.15 gil", COLOR_315_GIL),
             ("3.15 nogil", COLOR_315_NOGIL),
-            ("3.15 nogil+jit", COLOR_315_NOGIL_JIT),
         ),
         bar_w=22,
         gap=4,
@@ -1048,13 +1031,12 @@ def render_html(data: VersionsData, sections: list[tuple[str, str, str]]) -> str
             ("project", data.project_line),
             (
                 "version definition",
-                "{3.14, 3.15} x {gil, nogil, nogil+jit}; "
-                "compared within same-OS planes only",
+                f"{VERSION_MATRIX}; compared within {SAME_OS_PLANES}",
             ),
             (
                 "samples",
                 f"{data.sample_total} ({len(data.pairs)} version pairs, "
-                f"{len(data.lima)} lima cells, nojit control excluded)",
+                f"{len(data.lima)} lima cells)",
             ),
             ("dependency versions", f"3.14: {data.old_deps}; 3.15: {data.new_deps}"),
             *[
@@ -1134,14 +1116,11 @@ def _md_pair_table(data: VersionsData, metric: str, lines: list[str]) -> None:
 
 def _md_lima_table(data: VersionsData, metric: str, lines: list[str]) -> None:
     lines.append(
-        f"### {metric} — Linux (lima): CPython {data.lima_version} "
-        "gil vs nogil vs nogil+jit"
+        f"### {metric} — Linux (lima): CPython {data.lima_version} gil vs nogil"
     )
     lines.append("")
-    lines.append(
-        "| workload | c | gil | nogil | nogil+jit | nogil/gil | (nogil+jit)/gil |"
-    )
-    lines.append("|---|---|---:|---:|---:|---:|---:|")
+    lines.append("| workload | c | gil | nogil | nogil/gil |")
+    lines.append("|---|---|---:|---:|---:|")
     for w in data.workloads:
         for c in data.concs:
             cell = data.lima.get((w, c))
@@ -1158,12 +1137,10 @@ def _md_lima_table(data: VersionsData, metric: str, lines: list[str]) -> None:
                 for flavor_label, _ in LIMA_FLAVORS
             ]
             nogil_ratio = _safe_ratio(values[0], values[1])
-            jit_ratio = _safe_ratio(values[0], values[2])
             lines.append(
                 f"| {w} | {c} | {_fmt_value(metric, values[0])}{marks[0]} "
                 f"| {_fmt_value(metric, values[1])}{marks[1]} "
-                f"| {_fmt_value(metric, values[2])}{marks[2]} "
-                f"| {format_ratio(nogil_ratio)} | {format_ratio(jit_ratio)} |"
+                f"| {format_ratio(nogil_ratio)} |"
             )
     lines.append("")
 
@@ -1174,8 +1151,7 @@ def render_markdown(data: VersionsData, micro_svg_name: str) -> str:
     lines.append("# python version comparison — asgi-webdav")
     lines.append("")
     lines.append(
-        "versions = {3.14, 3.15} x {gil, nogil, nogil+jit}; comparisons run "
-        "within same-OS planes only"
+        f"versions = {VERSION_MATRIX}; comparisons run within {SAME_OS_PLANES}"
     )
     lines.append("")
     lines.append(f"- source: {data.source} ({data.source_run}, saved {data.saved_at})")

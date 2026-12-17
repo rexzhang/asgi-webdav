@@ -115,7 +115,6 @@ def preflight(labels: tuple[str, ...]) -> None:
     for interp in interpreters:
         state = "READY" if interp.available else "SKIP"
         reason = f" ({interp.reason})" if interp.reason else ""
-        jit = " jit" if interp.jit_build else ""
         ft = " ft" if interp.free_threaded else ""
         sampling = ""
         if interp.available and interp.profiling_pkg:
@@ -125,7 +124,7 @@ def preflight(labels: tuple[str, ...]) -> None:
                 else "  sampling=DENIED (flamegraphs via lima)"
             )
         click.echo(
-            f"  [{state}] {interp.label:8s} {interp.version:10s}{ft}{jit}"
+            f"  [{state}] {interp.label:8s} {interp.version:10s}{ft}"
             f"{sampling}{reason}"
         )
     found = vm_instance(settings.vm_name, timeout=PROBE_TIMEOUT)

@@ -1,11 +1,11 @@
-# 性能测量与兼容性验证指南（GIL / FT / FT+JIT）
+# 性能测量与兼容性验证指南（GIL / FT）
 
 本项目附带一套测量工具（`tools/perf`，入口 `python -m tools.perf`），用于检查两个方向的问题：
 
-1. 不同解释器的兼容性：GIL/FT(free-threaded)/FT+JIT
+1. 不同解释器的兼容性：GIL/FT(free-threaded)
 2. 性能优化参考：热点在哪里、哪些优化方向值得投入。
 
-工具优先使用 Python 3.15 引入的机制：`profiling.sampling`（Tachyon 采样剖析器，PEP 799，唯一支持 FT 构建的采样器）、实验性 JIT（PEP 744/836）、默认帧指针（PEP 831，利好 Linux perf）。Windows 不在测量范围内。
+工具优先使用 Python 3.15 引入的机制：`profiling.sampling`（Tachyon 采样剖析器，PEP 799，唯一支持 FT 构建的采样器）、默认帧指针（PEP 831，利好 Linux perf）。Windows 不在测量范围内。
 
 ## 1. 环境模型
 
@@ -27,9 +27,7 @@
 | GIL 3.14（滚动第二版本）   | `py314`     | `.venv314/bin/python`         | 不默认构建                                                |
 | GIL 3.15                   | `py315`     | `.venv/bin/python`            | 源码构建                                                  |
 | FT 3.15（`--disable-gil`） | `py315t`    | 暂缺（brew 无 FT 构建，跳过） | 源码构建                                                  |
-| FT+JIT 3.15                | `py315tjit` | 不构建                        | 源码构建（`--disable-gil --enable-experimental-jit=yes`） |
 
-- JIT 活性检测：对目标解释器检查 `sys._jit.is_enabled()`（3.15+），结果记入 `meta.json`。
 - FT 下 uvloop/httptools 可能无 wheel：安装走三级递进（wheel → 源码编译 → 跳过，回退 asyncio）；`compat` 会记录实际事件循环（解析 uvicorn banner），跨 flavor 对比时注意 loop 口径。
 - pytest 在 FT venv 下用 `-o addopts=` 剥离 `--cov`（coverage 的 C 扩展可能不可用）。
 
@@ -169,11 +167,11 @@ Tachyon run 模式把被测服务器拉起为子进程，规避 macOS 对 attach
 ### 4.4 FT 解释器兼容性检查
 
 ```bash
-.venv/bin/python -m tools.perf vm setup        # 首次：源码构建三个解释器，~30-60 分钟
+.venv/bin/python -m tools.perf vm setup        # 首次：源码构建两个解释器，~30-60 分钟
 .venv/bin/python -m tools.perf vm compat       # pytest 全套 + 冒烟负载 + 环境采集
 ```
 
-macOS 上 brew 无 FT 构建且 FT+JIT 不构建，FT/FT+JIT 两腿只在 lima VM 内检查。
+macOS 上 brew 无 FT 构建，FT 腿只在 lima VM 内检查。
 
 ### 4.5 性能趋势回看
 
@@ -187,7 +185,7 @@ macOS 上 brew 无 FT 构建且 FT+JIT 不构建，FT/FT+JIT 两腿只在 lima V
 
 ## 5. 版本发布完整性能测试流程
 
-完整性能测试 = **所有环境**（macOS host + lima VM）× **所有解释器**（host：py314、py315；VM：py315-lima、py315t-lima、py315tjit-lima、py315tjit-lima-nojit A/B 控制）× 默认 workload（9 项）× 并发（1/4/16）× 5 次取中位；压缩专项 workload 是显式选择项，不计入默认 9 项。仅跑 host 腿不算完整测试。
+完整性能测试 = **所有环境**（macOS host + lima VM）× **所有解释器**（host：py314、py315；VM：py315-lima、py315t-lima）× 默认 workload（9 项）× 并发（1/4/16）× 5 次取中位；压缩专项 workload 是显式选择项，不计入默认 9 项。仅跑 host 腿不算完整测试。
 
 所有腿通过 `--run-dir` 合并进同一 run 目录；**严格串行执行**（lima VM 与宿主共享 CPU，并行互污）：
 
@@ -275,7 +273,7 @@ releases html 的图文由 `render_release_metric_svgs`（每解释器×变体�
 | 类别        | 内容                                                                 | 生成                     |
 | ----------- | -------------------------------------------------------------------- | ------------------------ |
 | `releases`  | 发布对（如 v2.2.1 vs v2.2.0）：结论磁贴 + 逐平面 A/B 柱状图 + 逐键判定表 | compare + 渲染组装       |
-| `py-versions` | Python 版本/执行模式平面对比（{3.14,3.15}×{gil,nogil,nogil+jit}） | `py-versions` 子命令     |
+| `py-versions` | Python 版本/执行模式平面对比（{3.14,3.15}×{gil,nogil}） | `py-versions` 子命令     |
 | `trend`     | 跨全部已存基线的趋势（KPI 磁贴 + 每视图图表）                           | `report` 子命令          |
 
 - 短 hash 仅在基线快照非干净发布态时插入（工作树脏，或 HEAD 与版本 tag 有距离）。

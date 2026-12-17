@@ -5,7 +5,6 @@
     "free_threaded": true,
     "gil_enabled": false,
     "httptools": true,
-    "jit_build": false,
     "label": "py315t-lima",
     "path": "/home/rex.guest/venv-py315t/bin/python",
     "profiling_pkg": true,

@@ -20,6 +20,9 @@
     - fix(tools): guard perf runs against invalid baselines and stale venvs
         - require complete expected VM bench samples before auto-saving a baseline and fail the command on incomplete runs
         - hold a macOS caffeinate assertion during measurements and sync host/VM venv dependencies before each run
+    - chore(tools): remove the FT+JIT performance leg and JIT control pass
+        - Drop the FT+JIT VM variant and nojit A/B control from bench/compat/setup, JIT detection and metadata from interpreter probes, and the nogil+jit py-versions axis
+        - Prune JIT samples and metadata from the rolling baseline snapshot
 - Template system:
     - feat: whole-server template system — configurable Jinja2 HTML templates for the directory browser, 401 error page, and admin pages
     - feat: `template_dir` config (env `WEBDAV_TEMPLATE_DIR`, CLI `--template-dir`) overrides bundled templates per file, with custom-dir-first resolution and bundled fallback

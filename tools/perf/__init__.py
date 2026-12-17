@@ -1,6 +1,6 @@
 """Performance and compatibility measurement tool for ASGI-WebDAV.
 
-Measures the project under the GIL / free-threaded / free-threaded+JIT
+Measures the project under the GIL / free-threaded
 interpreter matrix on macOS and inside a lima VM (the Linux leg), using the
 Python 3.15 ``profiling.sampling`` (Tachyon) where available. The tool
 manages the server-under-test subprocess itself and never asks for

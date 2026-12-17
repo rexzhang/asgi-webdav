@@ -353,32 +353,13 @@ def _sample(label: str) -> BenchSample:
 def _patch_bench_one(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    free_threaded: bool = False,
-    jit_build: bool = False,
-    nojit_available: bool = True,
     produce_samples: bool = True,
-) -> list[tuple[str, dict[str, str] | None]]:
-    probe_calls: list[tuple[str, dict[str, str] | None]] = []
+) -> None:
 
     def fake_probe(
         label: str, path: str, *, env_extra: dict[str, str] | None = None
     ) -> Any:
-        probe_calls.append((label, env_extra))
-        if label.endswith("-nojit"):
-            return SimpleNamespace(
-                available=nojit_available,
-                label=label,
-                free_threaded=True,
-                jit_build=False,
-                reason="nojit missing",
-            )
-        return SimpleNamespace(
-            available=True,
-            label=label,
-            free_threaded=free_threaded,
-            jit_build=jit_build,
-            reason="",
-        )
+        return SimpleNamespace(available=True, label=label, reason="")
 
     def fake_run(ctx: BenchContext, interp: Any, *args: Any, **kwargs: Any) -> None:
         if not produce_samples:
@@ -392,7 +373,6 @@ def _patch_bench_one(
     monkeypatch.setattr(bench_one_task, "ensure_fixtures", lambda *a, **k: None)
     monkeypatch.setattr(bench_one_task, "probe_interpreter", fake_probe)
     monkeypatch.setattr(bench_one_task, "run_bench_for_interpreter", fake_run)
-    return probe_calls
 
 
 def test_bench_one_quick_requires_complete_samples(
@@ -412,27 +392,6 @@ def test_bench_one_quick_requires_complete_samples(
         bench_one_task.main(["bench_one", "venv-py315", "py315-lima", "--quick"]) == 1
     )
     assert "incomplete matrix" in capsys.readouterr().out
-
-
-def test_bench_one_jit_requires_nojit_control_samples(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    probe_calls = _patch_bench_one(monkeypatch, free_threaded=True, jit_build=True)
-    assert bench_one_task.main(["bench_one", "venv-py315tjit", "py315tjit-lima"]) == 0
-    assert len(probe_calls) == 2
-    assert probe_calls[1] == ("py315tjit-lima-nojit", {"PYTHON_JIT": "0"})
-    capsys.readouterr()
-
-    _patch_bench_one(
-        monkeypatch,
-        free_threaded=True,
-        jit_build=True,
-        nojit_available=False,
-    )
-    assert bench_one_task.main(["bench_one", "venv-py315tjit", "py315tjit-lima"]) == 1
-    output = capsys.readouterr().out
-    assert "nojit probe failed" in output
-    assert "incomplete matrix" in output
 
 
 def test_bench_one_unavailable_interpreter(

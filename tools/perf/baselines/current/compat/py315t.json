@@ -5,7 +5,6 @@
     "free_threaded": false,
     "gil_enabled": null,
     "httptools": false,
-    "jit_build": false,
     "label": "py315t",
     "path": "/Users/rex/p/asgi-webdav",
     "profiling_pkg": false,

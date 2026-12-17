@@ -363,6 +363,10 @@ def test_preflight_syncs_after_discovery_and_prints_sleep_guard(
     assert calls == ["discover", "sync"]
     assert "sleep guard: caffeinate -dims" in result.output
     assert "connected to an external display" in result.output
+    meta = interpreter.to_meta()
+    assert meta["label"] == interpreter.label
+    assert meta["path"] == str(interpreter.path)
+    assert meta["available"] is interpreter.available
 
 
 def test_measurement_commands_sync_after_discovery(

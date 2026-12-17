@@ -4,10 +4,8 @@ Invoked by the ``vm bench`` shell script under the target venv python::
 
     python -m tools.perf.tasks.bench_one venv-py315t py315t-lima [--quick]
 
-For a JIT-enabled free-threaded build (label contains "tjit") an extra pass
-with ``PYTHON_JIT=0`` is recorded under a ``-nojit`` label. Results land in
-``vm-results/bench/`` as ``sample.json`` / ``raw-*.json`` files and are
-fetched back by the CLI.
+Results land in ``vm-results/bench/`` as ``sample.json`` / ``raw-*.json``
+files and are fetched back by the CLI.
 """
 
 from __future__ import annotations
@@ -57,25 +55,6 @@ def main(argv: list[str]) -> int:
     )
 
     expected = len(workloads) * len(concurrencies)
-    # FT+JIT A/B: same build with the JIT switched off at runtime
-    if interp.free_threaded and interp.jit_build and not quick:
-        expected *= 2
-        nojit = probe_interpreter(
-            f"{label}-nojit", sys.executable, env_extra={"PYTHON_JIT": "0"}
-        )
-        if nojit.available:
-            run_bench_for_interpreter(
-                ctx,
-                nojit,
-                variants=("base",),
-                workloads=workloads,
-                concurrencies=concurrencies,
-                duration=duration,
-                repeats=repeats,
-                warmup=warmup,
-            )
-        else:
-            print(f"vm_bench_one: nojit probe failed: {nojit.reason}")
 
     if len(ctx.samples) != expected:
         print(

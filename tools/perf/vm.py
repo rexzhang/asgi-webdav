@@ -47,9 +47,6 @@ class VMBenchVariant:
     venv: str
     label: str
     build_python: str
-    # bench_one internally runs the FT+JIT A/B nojit pass for the tjit
-    # variant, doubling the bench matrix
-    nojit_control: bool = False
 
     @property
     def sync_target(self) -> tuple[str, str]:
@@ -59,12 +56,6 @@ class VMBenchVariant:
 VM_BENCH_VARIANTS: tuple[VMBenchVariant, ...] = (
     VMBenchVariant("venv-py315", "py315-lima", "/opt/py315/bin/python3.15"),
     VMBenchVariant("venv-py315t", "py315t-lima", "/opt/py315t/bin/python3.15t"),
-    VMBenchVariant(
-        "venv-py315tjit",
-        "py315tjit-lima",
-        "/opt/py315tjit/bin/python3.15t",
-        nojit_control=True,
-    ),
 )
 
 _VM_PERF_VARIANT = next(v for v in VM_BENCH_VARIANTS if v.venv == "venv-py315")
@@ -87,12 +78,6 @@ class VmRunResult:
         )
 
 
-def _variant_labels(variant: VMBenchVariant, *, include_nojit: bool) -> tuple[str, ...]:
-    if include_nojit and variant.nojit_control:
-        return (variant.label, f"{variant.label}-nojit")
-    return (variant.label,)
-
-
 def _bench_concurrencies(settings: Settings, quick: bool) -> tuple[int, ...]:
     return (1,) if quick else settings.concurrencies
 
@@ -105,24 +90,22 @@ def expected_vm_bench_keys(
     concurrencies = _bench_concurrencies(settings, quick)
     keys: set[BenchSampleKey] = set()
     for variant in VM_BENCH_VARIANTS:
-        for label in _variant_labels(variant, include_nojit=not quick):
-            for workload in workloads:
-                for concurrency in concurrencies:
-                    keys.add((label, "base", workload, concurrency))
+        for workload in workloads:
+            for concurrency in concurrencies:
+                keys.add((variant.label, "base", workload, concurrency))
     return frozenset(keys)
 
 
 def _clear_vm_bench_results(run_dir: Path) -> None:
     bench_root = run_dir / "bench"
     for variant in VM_BENCH_VARIANTS:
-        for label in _variant_labels(variant, include_nojit=True):
-            shutil.rmtree(bench_root / label, ignore_errors=True)
+        shutil.rmtree(bench_root / variant.label, ignore_errors=True)
 
 
 def vm_bench_timeout(settings: Settings, quick: bool) -> float:
     """Timeout for the guest bench script, scaled to the actual matrix."""
     combos = (
-        sum(len(_variant_labels(v, include_nojit=not quick)) for v in VM_BENCH_VARIANTS)
+        len(VM_BENCH_VARIANTS)
         * len(QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS)
         * len(_bench_concurrencies(settings, quick))
     )
@@ -246,19 +229,8 @@ build() {{
 }}
 build py315
 build py315t --disable-gil
-# the JIT stencil compiler requires a pinned LLVM (clang-21), absent from
-# Debian 13 — pull it from apt.llvm.org before the FT+JIT build
-if ! command -v clang-21 >/dev/null 2>&1; then
-    echo "deb [trusted=yes] http://apt.llvm.org/trixie/ llvm-toolchain-trixie-21 main" \\
-        | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
-    sudo apt-get update -qq
-    sudo apt-get install -y -qq clang-21 >/dev/null
-fi
-export PATH="/usr/lib/llvm-21/bin:$PATH"
-build py315tjit --disable-gil --enable-experimental-jit=yes
 /opt/py315/bin/python3.15 -c 'import sys; print("gil ok", sys.version)'
 /opt/py315t/bin/python3.15t -c 'import sys; assert sys._is_gil_enabled() is False; print("ft ok")'
-/opt/py315tjit/bin/python3.15t -c 'import sys; assert sys._is_gil_enabled() is False; print("ftjit ok")'
 echo SETUP_OK
 """
 
@@ -342,7 +314,7 @@ def _sync_vm_venvs(
 @vm.command()
 @keep_awake_command
 def setup() -> None:
-    """Build GIL/FT/FT+JIT CPython 3.15 in the VM and create bench venvs."""
+    """Build GIL/FT CPython 3.15 in the VM and create bench venvs."""
     settings = Settings.load()
     ensure_vm(
         settings.vm_name,
@@ -382,7 +354,7 @@ def setup() -> None:
         sys.exit(2)
     script_path.unlink(missing_ok=True)
     venv_path.unlink(missing_ok=True)
-    click.echo("vm setup complete (GIL/FT/FT+JIT)")
+    click.echo("vm setup complete (GIL/FT)")
 
 
 @vm.command("sync-repo")
@@ -471,7 +443,6 @@ mkdir -p vm-results/compat
 FAILED=0
 $HOME/venv-py315/bin/python -m tools.perf.tasks.compat_one venv-py315 py315-lima {quick_flag} || FAILED=1
 $HOME/venv-py315t/bin/python -m tools.perf.tasks.compat_one venv-py315t py315t-lima {quick_flag} || FAILED=1
-$HOME/venv-py315tjit/bin/python -m tools.perf.tasks.compat_one venv-py315tjit py315tjit-lima {quick_flag} || FAILED=1
 tar czf /tmp/perf-results-compat.tgz -C $HOME/asgi-webdav/vm-results compat
 exit $FAILED
 """
@@ -498,7 +469,7 @@ exit $FAILED
 @click.option("--run-dir", default=None)
 @keep_awake_command
 def vm_compat(quick: bool, run_dir: str | None) -> None:
-    """Run the compat suite inside the VM for GIL/FT/FT+JIT."""
+    """Run the compat suite inside the VM for GIL/FT."""
     settings = Settings.load()
     ensure_vm(
         settings.vm_name,
@@ -525,7 +496,7 @@ def vm_compat(quick: bool, run_dir: str | None) -> None:
 @click.option("--run-dir", default=None)
 @keep_awake_command
 def vm_bench(quick: bool, run_dir: str | None) -> None:
-    """Run the HTTP bench matrix inside the VM (GIL/FT/FT+JIT)."""
+    """Run the HTTP bench matrix inside the VM (GIL/FT)."""
     settings = Settings.load()
     ensure_vm(
         settings.vm_name,
