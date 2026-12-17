@@ -128,6 +128,7 @@ def test_compress_log_stat_failure_preserves_source(
 
     monkeypatch.setattr(Path, "stat", failing_stat)
     result = compress_log(raw)
+    monkeypatch.undo()
 
     assert result.status == "failed"
     assert result.error == "stat failed"

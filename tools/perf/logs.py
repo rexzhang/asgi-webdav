@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
+import os
 import sys
 import tempfile
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISREG
 from typing import Literal, TextIO
 
 LOG_SUFFIX = ".log"
@@ -17,6 +20,7 @@ LOG_SUFFIXES = (LOG_SUFFIX, ARCHIVE_SUFFIX)
 DEFAULT_COMPRESSION_LEVEL = 6
 CHUNK_SIZE = 1024 * 1024
 RECENT_LOG_SECONDS = 60.0
+_MISSING_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
 
 LogStatus = Literal["compressed", "skipped", "failed"]
 
@@ -65,6 +69,16 @@ def _too_small(size: int, min_size: int) -> bool:
     return size == 0 or size < min_size
 
 
+def _stat_path(path: Path) -> os.stat_result | None:
+    """Return path metadata, or None when the path is absent."""
+    try:
+        return path.stat()
+    except OSError as exc:
+        if exc.errno in _MISSING_ERRNOS:
+            return None
+        raise
+
+
 def compress_log(
     path: Path,
     *,
@@ -78,12 +92,12 @@ def compress_log(
             status="failed",
             error="source log must have a .log suffix",
         )
-    if not path.exists():
-        return LogArchiveResult(path=path, status="skipped")
     try:
-        before = path.stat()
+        before = _stat_path(path)
     except OSError as exc:
         return LogArchiveResult(path=path, status="failed", error=str(exc))
+    if before is None:
+        return LogArchiveResult(path=path, status="skipped")
     if _too_small(before.st_size, min_size):
         return LogArchiveResult(path=path, status="skipped")
 
@@ -196,16 +210,16 @@ def archive_logs(
     failures: list[LogArchiveResult] = []
     pattern = f"**/*{LOG_SUFFIX}" if recursive else f"*{LOG_SUFFIX}"
     for path in sorted(root.glob(pattern)):
-        if not path.is_file():
-            continue
         try:
-            stat_result = path.stat()
+            stat_result = _stat_path(path)
         except OSError as exc:
             failed += 1
             if not dry_run:
                 failures.append(
                     LogArchiveResult(path=path, status="failed", error=str(exc))
                 )
+            continue
+        if stat_result is None or not S_ISREG(stat_result.st_mode):
             continue
         if skip_recent_seconds > 0 and now - stat_result.st_mtime < skip_recent_seconds:
             skipped += 1
