@@ -36,7 +36,7 @@
     
     
       
-        <title>性能测量与兼容性验证指南（GIL / FT / FT+JIT） - ASGI WebDAV Server Documentation</title>
+        <title>性能测量与兼容性验证指南（GIL / FT） - ASGI WebDAV Server Documentation</title>
       
     
     
@@ -63,13 +63,13 @@
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/tippy.css">
     
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
-    
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/shift-away.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/light.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/material.css">
+    
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/backdrop.css">
     
@@ -79,13 +79,13 @@
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/tippy.css">
     
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
-    
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/shift-away.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/light.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/material.css">
+    
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/backdrop.css">
     
@@ -120,7 +120,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#gil-ft-ftjit" class="md-skip">
+        <a href="#gil-ft" class="md-skip">
           Skip to content
         </a>
       
@@ -154,7 +154,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              性能测量与兼容性验证指南（GIL / FT / FT+JIT）
+              性能测量与兼容性验证指南（GIL / FT）
             
           </span>
         </div>
@@ -1209,7 +1209,7 @@
   <span class="md-ellipsis">
     
   
-    性能测量与兼容性验证指南（GIL / FT / FT+JIT）
+    性能测量与兼容性验证指南（GIL / FT）
   
 
     
@@ -1227,7 +1227,7 @@
   <span class="md-ellipsis">
     
   
-    性能测量与兼容性验证指南（GIL / FT / FT+JIT）
+    性能测量与兼容性验证指南（GIL / FT）
   
 
     
@@ -2207,15 +2207,15 @@
                 
                   
 
-<h1 id="gil-ft-ftjit">性能测量与兼容性验证指南（GIL / FT / FT+JIT）<a class="headerlink" href="#gil-ft-ftjit" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-10-13'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-10-13T06:15:56+00:00'>2026-10-13</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-17'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-17T08:17:29+00:00'>2026-12-17</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
+<h1 id="gil-ft">性能测量与兼容性验证指南（GIL / FT）<a class="headerlink" href="#gil-ft" title="Permanent link">&para;</a></h1>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-10-13'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-10-13T06:15:56+00:00'>2026-10-13</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-17'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-17T15:08:35+00:00'>2026-12-17</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
 
 <p>本项目附带一套测量工具（<code>tools/perf</code>，入口 <code>python -m tools.perf</code>），用于检查两个方向的问题：</p>
 <ol>
-<li>不同解释器的兼容性：GIL/FT(free-threaded)/FT+JIT</li>
+<li>不同解释器的兼容性：GIL/FT(free-threaded)</li>
 <li>性能优化参考：热点在哪里、哪些优化方向值得投入。</li>
 </ol>
-<p>工具优先使用 Python 3.15 引入的机制：<code>profiling.sampling</code>（Tachyon 采样剖析器，PEP 799，唯一支持 FT 构建的采样器）、实验性 JIT（PEP 744/836）、默认帧指针（PEP 831，利好 Linux perf）。Windows 不在测量范围内。</p>
+<p>工具优先使用 Python 3.15 引入的机制：<code>profiling.sampling</code>（Tachyon 采样剖析器，PEP 799，唯一支持 FT 构建的采样器）、默认帧指针（PEP 831，利好 Linux perf）。Windows 不在测量范围内。</p>
 <h2 id="1">1. 环境模型<a class="headerlink" href="#1" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2270,16 +2270,9 @@
 <td>暂缺（brew 无 FT 构建，跳过）</td>
 <td>源码构建</td>
 </tr>
-<tr>
-<td>FT+JIT 3.15</td>
-<td><code>py315tjit</code></td>
-<td>不构建</td>
-<td>源码构建（<code>--disable-gil --enable-experimental-jit=yes</code>）</td>
-</tr>
 </tbody>
 </table>
 <ul>
-<li>JIT 活性检测：对目标解释器检查 <code>sys._jit.is_enabled()</code>（3.15+），结果记入 <code>meta.json</code>。</li>
 <li>FT 下 uvloop/httptools 可能无 wheel：安装走三级递进（wheel → 源码编译 → 跳过，回退 asyncio）；<code>compat</code> 会记录实际事件循环（解析 uvicorn banner），跨 flavor 对比时注意 loop 口径。</li>
 <li>pytest 在 FT venv 下用 <code>-o addopts=</code> 剥离 <code>--cov</code>（coverage 的 C 扩展可能不可用）。</li>
 </ul>
@@ -2431,10 +2424,10 @@
 </span></code></pre></div>
 <p>Tachyon run 模式把被测服务器拉起为子进程，规避 macOS 对 attach 的 <code>task_for_pid</code> 权限限制；若仍被拒，火焰图改在 lima 出（<code>vm perf</code>），Linux 无此问题。</p>
 <h3 id="44-ft">4.4 FT 解释器兼容性检查<a class="headerlink" href="#44-ft" title="Permanent link">&para;</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>setup<span class="w">        </span><span class="c1"># 首次：源码构建三个解释器，~30-60 分钟</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>setup<span class="w">        </span><span class="c1"># 首次：源码构建两个解释器，~30-60 分钟</span>
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>compat<span class="w">       </span><span class="c1"># pytest 全套 + 冒烟负载 + 环境采集</span>
 </span></code></pre></div>
-<p>macOS 上 brew 无 FT 构建且 FT+JIT 不构建，FT/FT+JIT 两腿只在 lima VM 内检查。</p>
+<p>macOS 上 brew 无 FT 构建，FT 腿只在 lima VM 内检查。</p>
 <h3 id="45">4.5 性能趋势回看<a class="headerlink" href="#45" title="Permanent link">&para;</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>report<span class="w">                           </span><span class="c1"># 集成趋势报告（主推）</span>
 </span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>baseline<span class="w"> </span>plot<span class="w">                    </span><span class="c1"># 临时指标切片（默认 rps）</span>
@@ -2442,7 +2435,7 @@
 </span></code></pre></div>
 <p><code>report</code> 把所有已存基线（output 库）串成集成趋势报告写入 <code>output/perf/report/trend/</code>（命名与保留规则见 §10）：KPI 磁贴（首基线 → 最新基线）+ 每视图图表（html 内嵌 + svg/md 附属）。<code>baseline plot</code> 保留用于临时切一个指标/子集看折线。零绘图依赖（纯 stdlib SVG）。</p>
 <h2 id="5">5. 版本发布完整性能测试流程<a class="headerlink" href="#5" title="Permanent link">&para;</a></h2>
-<p>完整性能测试 = <strong>所有环境</strong>（macOS host + lima VM）× <strong>所有解释器</strong>（host：py314、py315；VM：py315-lima、py315t-lima、py315tjit-lima、py315tjit-lima-nojit A/B 控制）× 默认 workload（9 项）× 并发（&frac14;/16）× 5 次取中位；压缩专项 workload 是显式选择项，不计入默认 9 项。仅跑 host 腿不算完整测试。</p>
+<p>完整性能测试 = <strong>所有环境</strong>（macOS host + lima VM）× <strong>所有解释器</strong>（host：py314、py315；VM：py315-lima、py315t-lima）× 默认 workload（9 项）× 并发（&frac14;/16）× 5 次取中位；压缩专项 workload 是显式选择项，不计入默认 9 项。仅跑 host 腿不算完整测试。</p>
 <p>所有腿通过 <code>--run-dir</code> 合并进同一 run 目录；<strong>严格串行执行</strong>（lima VM 与宿主共享 CPU，并行互污）：</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nv">RUN</span><span class="o">=</span>output/perf/run-&lt;时间戳&gt;
 </span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
@@ -2561,7 +2554,7 @@
 </tr>
 <tr>
 <td><code>py-versions</code></td>
-<td>Python 版本/执行模式平面对比（{3.14,3.15}×{gil,nogil,nogil+jit}）</td>
+<td>Python 版本/执行模式平面对比（{3.14,3.15}×{gil,nogil}）</td>
 <td><code>py-versions</code> 子命令</td>
 </tr>
 <tr>
