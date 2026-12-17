@@ -1,13 +1,13 @@
 {
   "name": "current",
   "project": {
-    "git_commit": "568c0502b1d87f7582b6295bd3981299fbad4375",
-    "git_describe": "v2.2.1-5-g568c050",
+    "git_commit": "27750572a136943c4b9a3f824ff11903fad14784",
+    "git_describe": "v2.3.0-12-g2775057",
     "git_dirty": false,
-    "project_version": "2.2.1"
+    "project_version": "2.3.0"
   },
   "samples_count": 162,
-  "saved_at": "2026-11-04T23:22:52+08:00",
+  "saved_at": "2026-12-17T18:29:31+08:00",
   "schema_version": 1,
-  "source_run": "output/perf/run-20261104-203754"
+  "source_run": "output/perf/run-20261217-163903"
 }

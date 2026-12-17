@@ -12,7 +12,7 @@
       "profiling_pkg": false,
       "reason": "",
       "uvloop": true,
-      "version": "3.14.10"
+      "version": "3.14.11"
     },
     {
       "available": true,
@@ -26,17 +26,17 @@
       "profiling_pkg": true,
       "reason": "",
       "uvloop": true,
-      "version": "3.15.2"
+      "version": "3.15.3"
     }
   ],
   "platform": "darwin",
   "project": {
-    "git_commit": "568c0502b1d87f7582b6295bd3981299fbad4375",
-    "git_describe": "v2.2.1-5-g568c050",
+    "git_commit": "27750572a136943c4b9a3f824ff11903fad14784",
+    "git_describe": "v2.3.0-12-g2775057",
     "git_dirty": false,
-    "project_version": "2.2.1"
+    "project_version": "2.3.0"
   },
-  "python_of_tool": "3.15.2",
+  "python_of_tool": "3.15.3",
   "schema_version": 1,
   "settings": {
     "concurrencies": [
@@ -49,5 +49,5 @@
     "repeats": 5,
     "warmup": 1
   },
-  "timestamp": "2026-11-04T20:37:55+08:00"
+  "timestamp": "2026-12-17T16:39:14+08:00"
 }

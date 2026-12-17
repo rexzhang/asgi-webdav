@@ -215,7 +215,8 @@ fi
 sudo apt-get update -qq
 sudo apt-get install -y -qq build-essential curl pkg-config libssl-dev zlib1g-dev \\
     libbz2-dev libreadline-dev libsqlite3-dev libffi-dev liblzma-dev \\
-    libncurses-dev uuid-dev libzstd-dev linux-perf ca-certificates >/dev/null
+    libncurses-dev uuid-dev libzstd-dev linux-perf ca-certificates \\
+    libkrb5-dev libldap2-dev libsasl2-dev >/dev/null
 cd /tmp
 if [ ! -f Python-3.15.0.tgz ]; then
     curl -fsSLO https://www.python.org/ftp/python/3.15.0/Python-3.15.0.tgz

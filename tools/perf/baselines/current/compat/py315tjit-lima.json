@@ -16,44 +16,44 @@
   "pytest": {
     "exit_code": 0,
     "failed": 0,
-    "passed": 512,
-    "tail": "t_response_sender.py:152: RuntimeWarning: Failed to access the underlying source code for analysis. Was ic() invoked in a REPL (e.g. from the command line), a frozen application (e.g. packaged with PyInstaller), or did the underlying source code change during execution?\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n512 passed, 1 skipped, 1 xfailed, 125 warnings in 1.93s\n"
+    "passed": 738,
+    "tail": "t_response_sender.py:155: RuntimeWarning: Failed to access the underlying source code for analysis. Was ic() invoked in a REPL (e.g. from the command line), a frozen application (e.g. packaged with PyInstaller), or did the underlying source code change during execution?\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n738 passed, 1 skipped, 1 xfailed, 128 warnings in 3.77s\n"
   },
   "smoke": {
     "event_loop": "uvloop",
     "get-4k": {
       "errors": 0,
-      "requests": 46185,
+      "requests": 22091,
       "status_counts": {
-        "2xx": 46185
+        "2xx": 22091
       }
     },
     "options": {
       "errors": 0,
-      "requests": 112159,
+      "requests": 92171,
       "status_counts": {
-        "2xx": 112159
+        "2xx": 92171
       }
     },
     "propfind-1-100": {
       "errors": 0,
-      "requests": 36819,
+      "requests": 560,
       "status_counts": {
-        "2xx": 36819
+        "2xx": 560
       }
     },
     "put-4k": {
       "errors": 0,
-      "requests": 58337,
+      "requests": 22417,
       "status_counts": {
-        "2xx": 58337
+        "2xx": 22417
       }
     },
     "put-stress": {
       "errors": 0,
-      "requests": 56014,
+      "requests": 21929,
       "status_counts": {
-        "2xx": 56014
+        "2xx": 21929
       }
     }
   }
