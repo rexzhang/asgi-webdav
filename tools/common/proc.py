@@ -10,6 +10,10 @@ from pathlib import Path
 from tools.common.error import ToolError
 
 
+class CommandTimeoutError(ToolError):
+    """A process started successfully but exceeded its wait timeout."""
+
+
 def run_argv(
     argv: list[str],
     *,
@@ -33,7 +37,7 @@ def run_argv(
         raise ToolError(msg) from e
     except subprocess.TimeoutExpired as e:
         msg = f"command timed out after {timeout}s: {shlex.join(argv)}"
-        raise ToolError(msg) from e
+        raise CommandTimeoutError(msg) from e
 
 
 def guest_argv(vm_name: str, args: Sequence[str]) -> list[str]:

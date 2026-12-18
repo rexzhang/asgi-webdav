@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+
+from tools.common.error import ToolError
 
 PROPFIND_ALLPROP_BODY = (
     '<?xml version="1.0" encoding="utf-8"?>'
@@ -120,6 +123,16 @@ WORKLOAD_TABLE: dict[str, Workload] = {
             driver_only=True,
         ),
         Workload(
+            "get-64m-text-gzip-stream",
+            "GET",
+            "/fs/64m.txt",
+            accept_encoding="gzip",
+            expected_status=200,
+            expected_content_encoding="gzip",
+            decode_probe_every=10,
+            driver_only=True,
+        ),
+        Workload(
             "get-64m-text-identity",
             "GET",
             "/fs/64m.txt",
@@ -168,7 +181,7 @@ WORKLOAD_TABLE: dict[str, Workload] = {
             content_type="application/xml",
             headers=(("Depth", "1"),),
             accept_encoding="gzip",
-            expected_status=200,
+            expected_status=207,
             expected_content_encoding="gzip",
             decode_probe_every=10,
             driver_only=True,
@@ -188,6 +201,33 @@ DEFAULT_WORKLOADS: tuple[str, ...] = (
     "propfind-1-1000",
 )
 QUICK_WORKLOADS: tuple[str, ...] = ("get-4k", "propfind-1-100")
+
+
+def resolve_workloads(names: Sequence[str], *, quick: bool) -> tuple[Workload, ...]:
+    chosen = (
+        tuple(names) if names else (QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS)
+    )
+    workloads: list[Workload] = []
+    for name in chosen:
+        workload = WORKLOAD_TABLE.get(name)
+        if workload is None:
+            raise ToolError(f"unknown workload {name!r}")
+        workloads.append(workload)
+    return tuple(workloads)
+
+
+def resolve_concurrencies(
+    concurrencies: Sequence[int],
+    *,
+    default: Sequence[int],
+    quick: bool,
+) -> tuple[int, ...]:
+    chosen = (
+        tuple(concurrencies) if concurrencies else ((1,) if quick else tuple(default))
+    )
+    if any(value <= 0 for value in chosen):
+        raise ToolError("concurrency must be positive")
+    return tuple(dict.fromkeys(chosen))
 
 
 # ---------------------------------------------------------------------------

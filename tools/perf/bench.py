@@ -13,10 +13,22 @@ from typing import Any
 
 import click
 
-from tools.perf.config_gen import build_config_dict, config_to_toml, fs_uri_for
+from tools.perf.config_gen import (
+    build_config_dict,
+    config_to_toml,
+    fs_uri_for,
+    resolve_compression_worker_count,
+)
 from tools.perf.interpreters import Interpreter
 from tools.perf.loadgen import run_driver_load, run_oha_load
 from tools.perf.logs import iter_log_text
+from tools.perf.matrix import (
+    BenchMatrix,
+    atomic_write_text,
+    bench_manifest_for_matrix,
+    check_bench_manifest,
+    write_bench_manifest,
+)
 from tools.perf.server import ServerHandle
 from tools.perf.settings import Settings
 from tools.perf.workloads import WORKLOAD_TABLE, Workload
@@ -42,10 +54,10 @@ class BenchSample:
     rps: float
     lat_ms_p50: float | None
     lat_ms_p99: float | None
-    requests: int
-    errors: int
+    requests: int  # requests from the median-throughput repeat
+    errors: int  # total errors across all effective repeats
     duration: float
-    server_cpu_s: float  # server CPU seconds, per bench sample (per repeat)
+    server_cpu_s: float  # average server CPU seconds per repeat
     loadgen: str
     unstable: bool = False
     first_byte_ms_p50: float | None = None
@@ -54,7 +66,7 @@ class BenchSample:
     first_body_ms_p99: float | None = None
     decodable_ms_p50: float | None = None
     decodable_ms_p99: float | None = None
-    mismatches: int = 0
+    mismatches: int = 0  # total mismatches across all effective repeats
 
     @property
     def key(self) -> BenchSampleKey:
@@ -171,6 +183,8 @@ def bench_one_combo(
         else 0.0
     )
     median = min(effective, key=lambda item: abs(item["rps"] - median_rps))
+    total_errors = sum(int(item.get("errors", 0) or 0) for item in effective)
+    total_mismatches = sum(int(item.get("mismatches", 0) or 0) for item in effective)
     sample = BenchSample(
         interpreter=interp.label,
         variant=variant,
@@ -180,7 +194,7 @@ def bench_one_combo(
         lat_ms_p50=_optional_float(median.get("lat_ms_p50")),
         lat_ms_p99=_optional_float(median.get("lat_ms_p99")),
         requests=int(median.get("requests", 0)),
-        errors=int(median.get("errors", 0)),
+        errors=total_errors,
         duration=float(median.get("duration", 0.0)),
         server_cpu_s=cpu_per_repeat,
         loadgen=actual_loadgen,
@@ -191,7 +205,7 @@ def bench_one_combo(
         first_body_ms_p99=_optional_float(median.get("first_body_ms_p99")),
         decodable_ms_p50=_optional_float(median.get("decodable_ms_p50")),
         decodable_ms_p99=_optional_float(median.get("decodable_ms_p99")),
-        mismatches=int(median.get("mismatches", 0) or 0),
+        mismatches=total_mismatches,
     )
     (combos_dir / "sample.json").write_text(
         json.dumps(sample.to_dict(), indent=2) + "\n", encoding="utf-8"
@@ -203,20 +217,32 @@ def run_bench_for_interpreter(
     ctx: BenchContext,
     interp: Interpreter,
     variants: Sequence[str],
-    workloads: Sequence[Workload],
-    concurrencies: Sequence[int],
+    matrix: BenchMatrix,
     *,
-    duration: float,
-    repeats: int,
-    warmup: int,
+    compression_worker_count: int | None = None,
+    quick: bool = False,
 ) -> None:
+    effective_worker_count = resolve_compression_worker_count(compression_worker_count)
+    manifest = bench_manifest_for_matrix(
+        matrix,
+        label=interp.label,
+        variants=variants,
+        compression_worker_count=effective_worker_count,
+        quick=quick,
+        loadgen=ctx.loadgen,
+    )
+    check_bench_manifest(ctx.run_dir, interp.label, manifest)
+    write_bench_manifest(ctx.run_dir, interp.label, manifest)
 
     for variant in variants:
         config = build_config_dict(
-            variant, fixtures_fs_uri=fs_uri_for(ctx.settings.fixtures_dir)
+            variant,
+            fixtures_fs_uri=fs_uri_for(ctx.settings.fixtures_dir),
+            compression_worker_count=effective_worker_count,
         )
-        config_path = ctx.run_dir / f"config-{interp.label}-{variant}.toml"
-        config_path.write_text(config_to_toml(config), encoding="utf-8")
+        config_text = config_to_toml(config)
+        config_path = ctx.run_dir / "bench" / interp.label / f"config-{variant}.toml"
+        atomic_write_text(config_path, config_text)
         server = ServerHandle(
             interp, config_path, ctx.run_dir / f"server-{interp.label}-{variant}.log"
         )
@@ -231,8 +257,8 @@ def run_bench_for_interpreter(
                     f"  server failed to start ({interp.label}/{variant}): {tail}"
                 )
                 return
-            for workload in workloads:
-                for concurrency in concurrencies:
+            for workload in matrix.workloads:
+                for concurrency in matrix.concurrencies:
                     sample = bench_one_combo(
                         ctx,
                         interp,
@@ -240,9 +266,9 @@ def run_bench_for_interpreter(
                         workload,
                         concurrency,
                         variant,
-                        duration=duration,
-                        repeats=repeats,
-                        warmup=warmup,
+                        duration=matrix.duration,
+                        repeats=matrix.repeats,
+                        warmup=matrix.warmup,
                     )
                     ctx.samples.append(sample)
                     p99_text = (
@@ -255,7 +281,7 @@ def run_bench_for_interpreter(
                         f"{sample.rps:.1f} rps, p99 {p99_text} ms"
                         f"{', UNSTABLE' if sample.unstable else ''}"
                     )
-                    time.sleep(ctx.settings.cooldown)
+                    time.sleep(matrix.cooldown)
         finally:
             server.stop()
 

@@ -12,6 +12,7 @@ from typing import Any
 
 import click
 
+from asgi_webdav.constants import COMPRESSION_WORKER_COUNT_MAX
 from tools.common.env import REPO_ROOT
 from tools.common.error import ToolError
 from tools.common.lima import vm_instance
@@ -46,6 +47,7 @@ from tools.perf.compat import (
     compat_smoke,
     write_compat_summary,
 )
+from tools.perf.config_gen import resolve_compression_worker_count
 from tools.perf.envsync import sync_host_venv
 from tools.perf.fixtures import ensure_fixtures
 from tools.perf.interpreters import Interpreter, discover_interpreters
@@ -54,6 +56,12 @@ from tools.perf.loadgen import (
     validate_driver_only_loadgen,
 )
 from tools.perf.logs import RECENT_LOG_SECONDS, archive_logs
+from tools.perf.matrix import (
+    BenchMatrix,
+    bench_manifest_for_matrix,
+    check_bench_manifest,
+    validate_bench_matrix,
+)
 from tools.perf.profile import run_profile
 from tools.perf.py_versions import (
     PyVersionsInputs,
@@ -80,10 +88,9 @@ from tools.perf.trend import (
 )
 from tools.perf.vm import vm
 from tools.perf.workloads import (
-    DEFAULT_WORKLOADS,
-    QUICK_WORKLOADS,
     WORKLOAD_TABLE,
-    Workload,
+    resolve_concurrencies,
+    resolve_workloads,
 )
 
 
@@ -171,6 +178,11 @@ def fixtures(recreate: bool) -> None:
     "--stall", is_flag=True, default=False, help="asyncio-debug stall detection"
 )
 @click.option("--run-dir", default=None)
+@click.option(
+    "--compression-worker-count",
+    type=click.IntRange(0, COMPRESSION_WORKER_COUNT_MAX),
+    default=None,
+)
 @keep_awake_command
 def bench(
     labels: tuple[str, ...],
@@ -183,38 +195,56 @@ def bench(
     quick: bool,
     stall: bool,
     run_dir: str | None,
+    compression_worker_count: int | None,
 ) -> None:
     """Run the HTTP throughput matrix."""
     settings = Settings.load()
-    chosen_names = workload_names or (QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS)
-    the_workloads: list[Workload] = []
-    for name in chosen_names:
-        workload = WORKLOAD_TABLE.get(name)
-        if workload is None:
-            raise ToolError(f"unknown workload {name!r}")
-        the_workloads.append(workload)
+    the_workloads = resolve_workloads(workload_names, quick=quick)
     validate_driver_only_loadgen(settings, loadgen, the_workloads)
-    ensure_fixtures(settings.fixtures_dir)
-    the_run_dir = create_run_dir(settings, run_dir)
-    the_run_dir.mkdir(parents=True, exist_ok=True)
-    the_duration = (
-        2.0 if quick else (duration if duration is not None else settings.duration)
+    the_concs = resolve_concurrencies(
+        concs, default=settings.concurrencies, quick=quick
     )
-    the_repeats = 1 if quick else (repeats if repeats is not None else settings.repeats)
-    the_warmup = 0 if quick else settings.warmup
-    the_concs = concs or ((1,) if quick else settings.concurrencies)
+    matrix = BenchMatrix(
+        workloads=the_workloads,
+        concurrencies=the_concs,
+        duration=(
+            2.0 if quick else (duration if duration is not None else settings.duration)
+        ),
+        repeats=(
+            1 if quick else (repeats if repeats is not None else settings.repeats)
+        ),
+        warmup=0 if quick else settings.warmup,
+        cooldown=settings.cooldown,
+    )
+    validate_bench_matrix(matrix)
+    effective_worker_count = resolve_compression_worker_count(compression_worker_count)
     the_variants = variants or ("base",)
     the_labels = labels or ("py314", "py315")
     interpreters = discover_interpreters(settings, the_labels)
-    _sync_host_interpreters(interpreters)
     loadgen_resolved = resolve_loadgen(settings, loadgen)
+    the_run_dir = create_run_dir(settings, run_dir)
+    for interp in interpreters:
+        if not interp.available:
+            continue
+        manifest = bench_manifest_for_matrix(
+            matrix,
+            label=interp.label,
+            variants=the_variants,
+            compression_worker_count=effective_worker_count,
+            quick=quick,
+            loadgen=loadgen_resolved,
+        )
+        check_bench_manifest(the_run_dir, interp.label, manifest)
+
+    the_run_dir.mkdir(parents=True, exist_ok=True)
+    ensure_fixtures(settings.fixtures_dir)
+    _sync_host_interpreters(interpreters)
     ctx = BenchContext(
         settings=settings,
         run_dir=the_run_dir,
         loadgen=loadgen_resolved,
         samples=[],
     )
-
     write_meta(the_run_dir, settings, interpreters)
     click.echo(f"run dir: {the_run_dir}  loadgen: {loadgen_resolved}")
 
@@ -227,14 +257,12 @@ def bench(
             ctx,
             interp,
             the_variants,
-            the_workloads,
-            the_concs,
-            duration=the_duration,
-            repeats=the_repeats,
-            warmup=the_warmup,
+            matrix,
+            compression_worker_count=effective_worker_count,
+            quick=quick,
         )
         if stall:
-            run_stall_detection(ctx, interp, duration=the_duration)
+            run_stall_detection(ctx, interp, duration=matrix.duration)
 
     all_samples = collect_bench_samples(the_run_dir)
     write_bench_summary(the_run_dir, all_samples)

@@ -173,6 +173,26 @@ Tachyon run 模式把被测服务器拉起为子进程，规避 macOS 对 attach
 
 macOS 上 brew 无 FT 构建，FT 腿只在 lima VM 内检查。
 
+FT 压缩卸载/并行优化验证要点：
+
+- `compression.worker_count` 默认 `2`，把大响应压缩移出事件循环并允许不同响应并行压缩；`0` 表示事件循环同步压缩，`1` 只卸载不并行，`2` 及以上允许并发压缩任务。用户可按可用 CPU 核数调整（建议为事件循环和其他工作预留余量，可参考 `CPU 核数 - 1`）。性能测试未显式指定 `--compression-worker-count` 时统一按 `min(4, CPU 核数 - 1)` 计算：host 取宿主核数，VM 取 guest 核数。单并发只验证压缩通路，不能验证跨响应并行。
+- `vm bench` 支持 `-w/--workload`、`-c/--concurrency` 与 `--compression-worker-count` 选择专项矩阵；`-w`/`-c` 会覆盖 `--quick` 默认，且并发必须为正整数。
+- 并发压缩对照应使用持续负载 `get-64m-text-gzip-stream`，配合 `propfind-1-1000-gzip`（PROPFIND 返回 207）与 `get-4k-text-gzip`（小响应对照）。每档使用独立 `--run-dir`，串行执行并分别检查 `py315-lima`（GIL）与 `py315t-lima`（FT）两条 VM 腿；zlib 在 GIL 构建下也会释放 GIL，因此应比较两腿随 `worker_count` 变化的增量，而不是只看 GIL 与 FT 的绝对值。专项矩阵默认不自动保存基线，需要保存时加 `--save-baseline`。
+- 结果中 `errors` 与 `mismatches` 必须为 0；`vm bench` 任一不满足会以非零退出。run 目录内 `bench/<label>/matrix.json` 记录生效参数与 `generated_at`（生成时间），`bench/<label>/config-*.toml` 保存本次服务器配置，用于核对。`errors`/`mismatches` 是全部有效 repeats 的总数，`requests` 与延迟取代表性的中位吞吐 repeat，不能用两者相除计算错误率；`server_cpu_s` 是平均每轮 CPU，换算 CPU/请求时使用代表轮 `requests` 并标注为近似值。
+
+```bash
+# 示例：GIL/FT 两腿在 VM 内分别跑 worker_count=0/1/2（每档独立 run-dir，严格串行）
+.venv/bin/python -m tools.perf vm bench \
+  -w get-64m-text-gzip-stream -w propfind-1-1000-gzip -w get-4k-text-gzip \
+  -c 4 -c 16 --compression-worker-count 0 --run-dir output/perf/run-compress-w0
+.venv/bin/python -m tools.perf vm bench \
+  -w get-64m-text-gzip-stream -w propfind-1-1000-gzip -w get-4k-text-gzip \
+  -c 4 -c 16 --compression-worker-count 1 --run-dir output/perf/run-compress-w1
+.venv/bin/python -m tools.perf vm bench \
+  -w get-64m-text-gzip-stream -w propfind-1-1000-gzip -w get-4k-text-gzip \
+  -c 4 -c 16 --compression-worker-count 2 --run-dir output/perf/run-compress-w2
+```
+
 ### 4.5 性能趋势回看
 
 ```bash

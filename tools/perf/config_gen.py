@@ -14,8 +14,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
+
+from asgi_webdav.constants import (
+    validate_compression_worker_count as _validate_compression_worker_count,
+)
 
 BASIC_USERNAME = "username"
 BASIC_PASSWORD = "password"
@@ -23,6 +28,36 @@ DIGEST_USERNAME = "username-digest"
 DIGEST_PASSWORD = "password"
 
 VARIANTS: tuple[str, ...] = ("base", "quiet", "nocompress")
+PERF_COMPRESSION_WORKER_COUNT_CAP = 4
+
+
+def validate_compression_worker_count(value: int | None) -> None:
+    _validate_compression_worker_count(value, field_name="compression worker_count")
+
+
+def available_cpu_count() -> int:
+    process_cpu_count = getattr(os, "process_cpu_count", None)
+    if callable(process_cpu_count):
+        value = process_cpu_count()
+        if isinstance(value, int) and value > 0:
+            return value
+    return os.cpu_count() or 1
+
+
+def perf_compression_worker_count(cpu_count: int | None = None) -> int:
+    cpus = available_cpu_count() if cpu_count is None else cpu_count
+    if cpus < 1:
+        cpus = 1
+    return min(PERF_COMPRESSION_WORKER_COUNT_CAP, max(0, cpus - 1))
+
+
+def resolve_compression_worker_count(
+    value: int | None, *, cpu_count: int | None = None
+) -> int:
+    if value is not None:
+        validate_compression_worker_count(value)
+        return value
+    return perf_compression_worker_count(cpu_count)
 
 
 def digest_ha1(username: str, password: str) -> str:
@@ -36,6 +71,8 @@ def build_config_dict(
     *,
     fixtures_fs_uri: str = "memory:///",
     digest: bool = False,
+    compression_worker_count: int | None = None,
+    cpu_count: int | None = None,
 ) -> dict[str, Any]:
     """Build the benchmark server config dict (base/quiet/nocompress).
 
@@ -45,6 +82,9 @@ def build_config_dict(
     if variant not in VARIANTS:
         msg = f"unknown variant {variant!r}, expected one of {VARIANTS}"
         raise ValueError(msg)
+    effective_worker_count = resolve_compression_worker_count(
+        compression_worker_count, cpu_count=cpu_count
+    )
 
     accounts: list[dict[str, Any]] = [
         {
@@ -76,7 +116,10 @@ def build_config_dict(
             "enable": True,
             "level": "CRITICAL" if variant == "quiet" else "INFO",
         },
-        "compression": {"enable": variant != "nocompress"},
+        "compression": {
+            "enable": variant != "nocompress",
+            "worker_count": effective_worker_count,
+        },
     }
     if digest:
         config["http_digest_auth"] = {"enable": True}
@@ -123,7 +166,11 @@ def config_to_toml(config: dict[str, Any]) -> str:
 
     compression = config.get("compression", {})
     if compression:
-        lines += ["[compression]", f"enable = {str(compression['enable']).lower()}", ""]
+        lines.append("[compression]")
+        lines.append(f"enable = {str(compression['enable']).lower()}")
+        if compression.get("worker_count") is not None:
+            lines.append(f"worker_count = {compression['worker_count']}")
+        lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
 

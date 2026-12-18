@@ -2,26 +2,50 @@
 
 from __future__ import annotations
 
+import json
+import shlex
 import shutil
 import sys
+import tarfile
+import tempfile
 import time
-from collections.abc import Iterator, Sequence
+import tomllib
+import uuid
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import click
 
+from asgi_webdav.constants import COMPRESSION_WORKER_COUNT_MAX
 from tools.common.env import REPO_ROOT
 from tools.common.error import ToolError
 from tools.common.lima import ensure_vm, vm_instance
-from tools.common.proc import guest_argv, run_argv
+from tools.common.proc import CommandTimeoutError, guest_argv, run_argv
 from tools.perf.awake import keep_awake_command
-from tools.perf.bench import BenchSampleKey
+from tools.perf.bench import BenchSample, BenchSampleKey
 from tools.perf.compat import collect_compat_entries, write_compat_summary
+from tools.perf.config_gen import (
+    build_config_dict,
+    config_to_toml,
+    resolve_compression_worker_count,
+    validate_compression_worker_count,
+)
 from tools.perf.fixtures import ensure_fixtures
+from tools.perf.loadgen import estimate_load_timeout
 from tools.perf.logs import archive_logs, warn_on_failure
+from tools.perf.matrix import (
+    BenchMatrix,
+    bench_manifest_for_matrix,
+    check_bench_manifest,
+    is_atomic_temp_name,
+    manifest_params,
+    validate_bench_matrix,
+    validate_manifest_generated_at,
+)
 from tools.perf.settings import PROBE_TIMEOUT, Settings
 from tools.perf.summary import (
     collect_bench_samples,
@@ -29,7 +53,7 @@ from tools.perf.summary import (
     load_or_init_meta,
     write_bench_summary,
 )
-from tools.perf.workloads import DEFAULT_WORKLOADS, QUICK_WORKLOADS
+from tools.perf.workloads import resolve_concurrencies, resolve_workloads
 
 VM_TIMEOUT = 600.0
 VM_BUILD_TIMEOUT = 5400.0
@@ -62,11 +86,20 @@ _VM_PERF_VARIANT = next(v for v in VM_BENCH_VARIANTS if v.venv == "venv-py315")
 
 
 @dataclass(frozen=True)
+class GuestRun:
+    run_id: str
+    root: str
+    script_path: str
+    archive_path: str
+
+
+@dataclass(frozen=True)
 class VmRunResult:
     exit_code: int | None
     timed_out: bool
     tarball_fetched: bool
     error: str | None = None
+    merge_errors: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -78,43 +111,320 @@ class VmRunResult:
         )
 
 
-def _bench_concurrencies(settings: Settings, quick: bool) -> tuple[int, ...]:
-    return (1,) if quick else settings.concurrencies
+def _resolve_vm_bench_matrix(
+    settings: Settings,
+    quick: bool,
+    workload_names: Sequence[str] = (),
+    concurrencies: Sequence[int] = (),
+) -> BenchMatrix:
+    workloads = resolve_workloads(workload_names, quick=quick)
+    chosen_concurrencies = resolve_concurrencies(
+        concurrencies, default=settings.concurrencies, quick=quick
+    )
+    raw_duration = 2.0 if quick else settings.duration
+    raw_repeats = 1 if quick else settings.repeats
+    raw_warmup = 0 if quick else settings.warmup
+    validate_bench_matrix(
+        BenchMatrix(
+            workloads=workloads,
+            concurrencies=chosen_concurrencies,
+            duration=raw_duration,
+            repeats=raw_repeats,
+            warmup=raw_warmup,
+            cooldown=settings.cooldown,
+        )
+    )
+    matrix = BenchMatrix(
+        workloads=workloads,
+        concurrencies=chosen_concurrencies,
+        duration=2.0 if quick else min(5.0, raw_duration),
+        repeats=1 if quick else min(3, raw_repeats),
+        warmup=raw_warmup,
+        cooldown=settings.cooldown,
+    )
+    validate_bench_matrix(matrix)
+    return matrix
 
 
-def expected_vm_bench_keys(
-    settings: Settings, quick: bool
-) -> frozenset[BenchSampleKey]:
+def expected_vm_bench_keys(matrix: BenchMatrix) -> frozenset[BenchSampleKey]:
     """Return the full set of bench sample keys a VM bench run must produce."""
-    workloads = QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS
-    concurrencies = _bench_concurrencies(settings, quick)
     keys: set[BenchSampleKey] = set()
     for variant in VM_BENCH_VARIANTS:
-        for workload in workloads:
-            for concurrency in concurrencies:
-                keys.add((variant.label, "base", workload, concurrency))
+        for workload in matrix.workloads:
+            for concurrency in matrix.concurrencies:
+                keys.add((variant.label, "base", workload.name, concurrency))
     return frozenset(keys)
 
 
 def _clear_vm_bench_results(run_dir: Path) -> None:
     bench_root = run_dir / "bench"
     for variant in VM_BENCH_VARIANTS:
-        shutil.rmtree(bench_root / variant.label, ignore_errors=True)
+        label_dir = bench_root / variant.label
+        if label_dir.exists():
+            try:
+                shutil.rmtree(label_dir)
+            except OSError as exc:
+                raise ToolError(
+                    f"failed to clear old bench results {label_dir}: {exc}"
+                ) from exc
+            if label_dir.exists():
+                raise ToolError(f"failed to clear old bench results: {label_dir}")
+        root_config = run_dir / f"config-{variant.label}-base.toml"
+        try:
+            root_config.unlink(missing_ok=True)
+        except OSError as exc:
+            raise ToolError(
+                f"failed to clear old bench config {root_config}: {exc}"
+            ) from exc
+        if root_config.exists():
+            raise ToolError(f"failed to clear old bench config: {root_config}")
 
 
-def vm_bench_timeout(settings: Settings, quick: bool) -> float:
+def vm_bench_timeout(matrix: BenchMatrix) -> float:
     """Timeout for the guest bench script, scaled to the actual matrix."""
-    combos = (
-        len(VM_BENCH_VARIANTS)
-        * len(QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS)
-        * len(_bench_concurrencies(settings, quick))
-    )
-    # mirror the clamps the guest script applies to the settings
-    per_combo = (
-        2.0 if quick else (1 + min(3, settings.repeats)) * min(5.0, settings.duration)
-    )
-    computed = _FIXED_OVERHEAD_S + combos * (per_combo + _PER_COMBO_OVERHEAD_S)
+    rounds = matrix.warmup + matrix.repeats
+    computed = _FIXED_OVERHEAD_S
+    for _variant in VM_BENCH_VARIANTS:
+        for workload in matrix.workloads:
+            for concurrency in matrix.concurrencies:
+                computed += (
+                    rounds
+                    * estimate_load_timeout(workload, concurrency, matrix.duration)
+                    + matrix.cooldown
+                    + _PER_COMBO_OVERHEAD_S
+                )
     return max(VM_BENCH_TIMEOUT_FLOOR, computed)
+
+
+VM_RUNNER_PYTHON = "/opt/py315/bin/python3.15"
+VM_RUNNER_MODULE = "tools.perf.tasks.vm_runner"
+
+
+def _new_guest_run(kind: str) -> GuestRun:
+    run_id = f"{kind}-{time.time_ns()}-{uuid.uuid4().hex[:8]}"
+    root = f"/tmp/perf-run-{run_id}"
+    return GuestRun(
+        run_id=run_id,
+        root=root,
+        script_path=f"{root}/{kind}.sh",
+        archive_path=f"{root}/archive.tgz",
+    )
+
+
+def _guest_cpu_count(settings: Settings) -> int:
+    try:
+        result = run_argv(guest_argv(settings.vm_name, ["nproc"]), timeout=60.0)
+    except ToolError as exc:
+        raise ToolError(f"failed to detect guest CPU count: {exc}") from exc
+    if result.returncode != 0:
+        raise ToolError(
+            f"failed to detect guest CPU count: {result.stdout.strip()[-200:]}"
+        )
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if not lines:
+        raise ToolError("failed to detect guest CPU count: empty output")
+    try:
+        cpus = int(lines[0])
+    except ValueError as exc:
+        raise ToolError(
+            f"failed to detect guest CPU count: {result.stdout.strip()!r}"
+        ) from exc
+    if cpus < 1:
+        raise ToolError(f"failed to detect guest CPU count: {cpus}")
+    return cpus
+
+
+def _guest_runner_argv(settings: Settings, args: Sequence[str]) -> list[str]:
+    command = shlex.join([VM_RUNNER_PYTHON, "-m", VM_RUNNER_MODULE, *args])
+    return guest_argv(
+        settings.vm_name, ["bash", "-c", f"cd ~/asgi-webdav && {command}"]
+    )
+
+
+def _guest_pack_command(kind: str, root: str) -> str:
+    args = ["pack", "--root", root, "--kind", kind]
+    if kind != "bench":
+        args += ["--source-root", "~/asgi-webdav/vm-results"]
+    return shlex.join([VM_RUNNER_PYTHON, "-m", VM_RUNNER_MODULE, *args])
+
+
+def _pack_guest_run(
+    settings: Settings, guest_run: GuestRun, kind: str
+) -> tuple[bool, str]:
+    args = ["pack", "--root", guest_run.root, "--kind", kind]
+    if kind != "bench":
+        args += ["--source-root", "~/asgi-webdav/vm-results"]
+    try:
+        result = run_argv(_guest_runner_argv(settings, args), timeout=120.0)
+    except ToolError as exc:
+        return False, f"pack failed: {exc}"
+    if result.returncode != 0:
+        return False, f"pack failed: {result.stdout.strip()[-500:]}"
+    return True, ""
+
+
+def _cancel_guest_run(
+    settings: Settings, guest_run: GuestRun, timeout: float
+) -> tuple[str | None, str | None]:
+    args = [
+        "cancel",
+        "--root",
+        guest_run.root,
+        "--run-id",
+        guest_run.run_id,
+        "--timeout",
+        str(timeout),
+    ]
+    try:
+        result = run_argv(_guest_runner_argv(settings, args), timeout=timeout + 30.0)
+    except ToolError as exc:
+        return None, f"timeout cleanup failed: {exc}"
+    if result.returncode != 0:
+        return None, f"timeout cleanup failed: {result.stdout.strip()[-500:]}"
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if not lines:
+        return None, "timeout cleanup failed: empty cancel response"
+    try:
+        payload = json.loads(lines[-1])
+    except json.JSONDecodeError as exc:
+        return None, f"timeout cleanup failed: invalid cancel response: {exc}"
+    if not isinstance(payload, dict):
+        return None, "timeout cleanup failed: invalid cancel response"
+    status = payload.get("status")
+    if status not in {"not_started", "terminated", "already_exited"}:
+        reason = payload.get("reason") or status
+        return None, f"timeout cleanup failed: {reason}"
+    return str(status), None
+
+
+def _cleanup_guest_run(settings: Settings, guest_run: GuestRun) -> None:
+    try:
+        run_argv(
+            guest_argv(settings.vm_name, ["rm", "-rf", guest_run.root]),
+            timeout=60.0,
+        )
+    except ToolError as exc:
+        click.echo(f"warning: failed to clean guest run dir {guest_run.root}: {exc}")
+
+
+def _validate_bench_config(
+    label_dir: Path, compression_worker_count: int | None
+) -> str | None:
+    path = label_dir / "config-base.toml"
+    if not path.is_file():
+        return "missing config-base.toml"
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = tomllib.loads(text)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return f"invalid config-base.toml: {exc}"
+    providers = data.get("provider_mapping")
+    uri: str | None = None
+    if isinstance(providers, list):
+        for provider in providers:
+            if (
+                isinstance(provider, dict)
+                and provider.get("prefix") == "/fs"
+                and isinstance(provider.get("uri"), str)
+            ):
+                uri = provider["uri"]
+                break
+    if uri is None:
+        return "config-base.toml missing /fs provider uri"
+    try:
+        expected = build_config_dict(
+            "base",
+            fixtures_fs_uri=uri,
+            compression_worker_count=compression_worker_count,
+        )
+        expected_text = config_to_toml(expected)
+    except ValueError as exc:
+        return f"invalid config-base.toml: {exc}"
+    if text != expected_text:
+        return "config-base.toml does not match requested bench configuration"
+    return None
+
+
+def _validate_bench_label_evidence(
+    label_dir: Path,
+    expected_manifest: dict[str, Any],
+    expected_keys: frozenset[BenchSampleKey],
+    compression_worker_count: int | None,
+) -> str | None:
+    manifest_path = label_dir / "matrix.json"
+    if not manifest_path.is_file():
+        return "missing matrix manifest"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return f"invalid matrix manifest: {exc}"
+    if not isinstance(manifest, dict):
+        return "invalid matrix manifest: not an object"
+    try:
+        validate_manifest_generated_at(manifest)
+    except ToolError as exc:
+        return str(exc)
+    if manifest_params(manifest) != manifest_params(expected_manifest):
+        return "matrix manifest does not match requested matrix"
+    config_error = _validate_bench_config(label_dir, compression_worker_count)
+    if config_error is not None:
+        return config_error
+    seen: set[BenchSampleKey] = set()
+    for path in sorted(label_dir.rglob("sample*.json")):
+        if any(is_atomic_temp_name(part) for part in path.relative_to(label_dir).parts):
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            sample = BenchSample.from_dict(data)
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            return f"invalid sample {path.name}: {exc}"
+        key = sample.key
+        if key in seen:
+            return f"duplicate sample key {key}"
+        seen.add(key)
+        if key not in expected_keys:
+            return f"unexpected sample key {key}"
+    return None
+
+
+def _copy_bench_label(source: Path, destination: Path) -> None:
+    for item in sorted(source.rglob("*")):
+        if not item.is_file():
+            continue
+        rel = item.relative_to(source)
+        if any(is_atomic_temp_name(part) for part in rel.parts):
+            continue
+        target = destination / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item, target)
+
+
+def _merge_valid_bench_results(
+    extracted_root: Path,
+    run_dir: Path,
+    expected_manifests: dict[str, dict[str, Any]],
+    expected_keys: frozenset[BenchSampleKey],
+    compression_worker_count: int | None,
+) -> list[str]:
+    bench_src = extracted_root / "bench"
+    errors: list[str] = []
+    for variant in VM_BENCH_VARIANTS:
+        label = variant.label
+        label_src = bench_src / label
+        if not label_src.is_dir():
+            errors.append(f"{label}: missing bench results")
+            continue
+        reason = _validate_bench_label_evidence(
+            label_src,
+            expected_manifests[label],
+            expected_keys,
+            compression_worker_count,
+        )
+        if reason is not None:
+            errors.append(f"{label}: {reason}")
+            continue
+        _copy_bench_label(label_src, run_dir / "bench" / label)
+    return errors
 
 
 def vm_cp_checked(
@@ -280,8 +590,9 @@ def _vm_venv_sync_script(targets: Sequence[tuple[str, str]]) -> str:
 def _prepared_guest_script(
     settings: Settings, script: str, *, name: str, remote: str
 ) -> Iterator[str]:
-    stamp = int(time.time())
-    script_path = Path("/tmp") / f"perf-vm-{name}-{stamp}.sh"
+    script_path = (
+        Path("/tmp") / f"perf-vm-{name}-{time.time_ns()}-{uuid.uuid4().hex[:8]}.sh"
+    )
     script_path.write_text(script, encoding="utf-8")
     try:
         vm_cp_checked(script_path, remote, settings.vm_name)
@@ -437,13 +748,12 @@ _VM_COMPAT_SH = """\
 set -u
 cd ~/asgi-webdav
 export TOOLS_PERF_FIXTURES_DIR=$HOME/perf/fixtures
-rm -f /tmp/perf-results-compat.tgz
 rm -rf vm-results/compat
 mkdir -p vm-results/compat
 FAILED=0
 $HOME/venv-py315/bin/python -m tools.perf.tasks.compat_one venv-py315 py315-lima {quick_flag} || FAILED=1
 $HOME/venv-py315t/bin/python -m tools.perf.tasks.compat_one venv-py315t py315t-lima {quick_flag} || FAILED=1
-tar czf /tmp/perf-results-compat.tgz -C $HOME/asgi-webdav/vm-results compat
+{pack_command} || exit 3
 exit $FAILED
 """
 
@@ -453,13 +763,14 @@ cd ~/asgi-webdav
 export TOOLS_PERF_FIXTURES_DIR=$HOME/perf/fixtures
 export TOOLS_PERF_DURATION={bench_duration}
 export TOOLS_PERF_REPEATS={bench_repeats}
+export TOOLS_PERF_WARMUP={bench_warmup}
+export TOOLS_PERF_COOLDOWN={bench_cooldown}
 export TOOLS_PERF_CONCURRENCIES={bench_concurrencies}
-rm -f /tmp/perf-results-bench.tgz
-rm -rf vm-results/bench
-mkdir -p vm-results/bench
+export TOOLS_PERF_WORKLOADS="{bench_workloads}"
+export TOOLS_PERF_COMPRESSION_WORKER_COUNT="{compression_worker_count}"
 FAILED=0
 {bench_lines}
-tar czf /tmp/perf-results-bench.tgz -C $HOME/asgi-webdav/vm-results bench
+{pack_command} || exit 3
 exit $FAILED
 """
 
@@ -482,22 +793,49 @@ def vm_compat(quick: bool, run_dir: str | None) -> None:
     _sync_vm_venvs(settings)
     the_run_dir = create_run_dir(settings, run_dir)
     the_run_dir.mkdir(parents=True, exist_ok=True)
-    script = _VM_COMPAT_SH.format(quick_flag="--quick" if quick else "")
+    guest_run = _new_guest_run("compat")
+    script = _VM_COMPAT_SH.format(
+        quick_flag="--quick" if quick else "",
+        pack_command=_guest_pack_command("compat", guest_run.root),
+    )
     load_or_init_meta(the_run_dir, settings)
     _run_vm_script_and_fetch(
-        settings, script, the_run_dir, "compat", timeout=VM_BENCH_TIMEOUT
+        settings,
+        script,
+        the_run_dir,
+        "compat",
+        timeout=VM_BENCH_TIMEOUT,
+        guest_run=guest_run,
     )
     write_compat_summary(the_run_dir, collect_compat_entries(the_run_dir))
     click.echo(f"vm compat done; summary: {the_run_dir / 'compat' / 'summary.md'}")
 
 
 @vm.command("bench")
+@click.option("-w", "--workload", "workload_names", multiple=True)
+@click.option("-c", "--concurrency", "concs", multiple=True, type=int)
+@click.option(
+    "--compression-worker-count",
+    type=click.IntRange(0, COMPRESSION_WORKER_COUNT_MAX),
+    default=None,
+)
+@click.option("--save-baseline", is_flag=True, default=False)
 @click.option("--quick", is_flag=True, default=False)
 @click.option("--run-dir", default=None)
 @keep_awake_command
-def vm_bench(quick: bool, run_dir: str | None) -> None:
+def vm_bench(
+    quick: bool,
+    run_dir: str | None,
+    workload_names: tuple[str, ...],
+    concs: tuple[int, ...],
+    compression_worker_count: int | None,
+    save_baseline: bool,
+) -> None:
     """Run the HTTP bench matrix inside the VM (GIL/FT)."""
     settings = Settings.load()
+    validate_compression_worker_count(compression_worker_count)
+    matrix = _resolve_vm_bench_matrix(settings, quick, workload_names, concs)
+    the_run_dir = create_run_dir(settings, run_dir)
     ensure_vm(
         settings.vm_name,
         template=settings.vm_template,
@@ -506,133 +844,251 @@ def vm_bench(quick: bool, run_dir: str | None) -> None:
         start_timeout=VM_TIMEOUT,
         probe_timeout=PROBE_TIMEOUT,
     )
+    if compression_worker_count is None:
+        effective_worker_count = resolve_compression_worker_count(
+            None, cpu_count=_guest_cpu_count(settings)
+        )
+    else:
+        effective_worker_count = compression_worker_count
+    expected_manifests: dict[str, dict[str, Any]] = {}
+    for variant in VM_BENCH_VARIANTS:
+        manifest = bench_manifest_for_matrix(
+            matrix,
+            label=variant.label,
+            variants=("base",),
+            compression_worker_count=effective_worker_count,
+            quick=quick,
+            loadgen="driver",
+        )
+        check_bench_manifest(the_run_dir, variant.label, manifest)
+        expected_manifests[variant.label] = manifest
     _sync_vm_venvs(settings)
-    the_run_dir = create_run_dir(settings, run_dir)
     the_run_dir.mkdir(parents=True, exist_ok=True)
     _clear_vm_bench_results(the_run_dir)
+    guest_run = _new_guest_run("bench")
     quick_flag = "--quick" if quick else ""
     bench_lines = "\n".join(
         f"$HOME/{v.venv}/bin/python -m tools.perf.tasks.bench_one"
-        f" {v.venv} {v.label} {quick_flag} || FAILED=1"
+        f' {v.venv} {v.label} --run-root "{guest_run.root}" {quick_flag}'
+        " || FAILED=1"
         for v in VM_BENCH_VARIANTS
     )
-    concurrencies = _bench_concurrencies(settings, quick)
     script = _VM_BENCH_SH.format(
-        bench_duration=min(5.0, settings.duration),
-        bench_repeats=min(3, settings.repeats),
-        bench_concurrencies=",".join(str(c) for c in concurrencies),
+        bench_duration=matrix.duration,
+        bench_repeats=matrix.repeats,
+        bench_warmup=matrix.warmup,
+        bench_cooldown=matrix.cooldown,
+        bench_concurrencies=",".join(str(c) for c in matrix.concurrencies),
+        bench_workloads=",".join(w.name for w in matrix.workloads),
+        compression_worker_count=effective_worker_count,
         bench_lines=bench_lines,
+        pack_command=_guest_pack_command("bench", guest_run.root),
     )
     load_or_init_meta(the_run_dir, settings)
+    expected_keys = expected_vm_bench_keys(matrix)
+
+    def merge_hook(extracted_root: Path) -> list[str]:
+        return _merge_valid_bench_results(
+            extracted_root,
+            the_run_dir,
+            expected_manifests,
+            expected_keys,
+            effective_worker_count,
+        )
+
     run_result = _run_vm_script_and_fetch(
         settings,
         script,
         the_run_dir,
         "bench",
-        timeout=vm_bench_timeout(settings, quick),
+        timeout=vm_bench_timeout(matrix),
+        guest_run=guest_run,
+        merge_hook=merge_hook,
     )
     samples = collect_bench_samples(the_run_dir)
     write_bench_summary(the_run_dir, samples)
-    expected = expected_vm_bench_keys(settings, quick)
-    actual = frozenset(sample.key for sample in samples)
-    missing = expected - actual
-    missing_preview = sorted(missing)[:3]
-    failure: str | None = None
+    vm_labels = {variant.label for variant in VM_BENCH_VARIANTS}
+    vm_samples = [sample for sample in samples if sample.interpreter in vm_labels]
+    actual_list = [sample.key for sample in vm_samples]
+    actual = frozenset(actual_list)
+    missing = expected_keys - actual
+    extra = actual - expected_keys
+    failure_parts: list[str] = []
     if not run_result.ok:
-        failure = run_result.error or "vm bench run failed"
-        if missing:
-            failure = (
-                f"{failure}; {len(missing)} expected sample(s) missing: "
-                f"{missing_preview}"
-            )
-    elif missing:
-        failure = (
+        failure_parts.append(run_result.error or "vm bench run failed")
+    failure_parts.extend(run_result.merge_errors)
+    if missing:
+        failure_parts.append(
             f"vm bench incomplete: {len(missing)} expected sample(s) missing: "
-            f"{missing_preview}"
+            f"{sorted(missing)[:3]}"
         )
-    if failure is not None:
+    if extra:
+        failure_parts.append(f"{len(extra)} unexpected sample(s): {sorted(extra)[:3]}")
+    if len(actual_list) != len(actual):
+        failure_parts.append("duplicate sample keys in results")
+    bad = next(
+        (sample for sample in vm_samples if sample.errors or sample.mismatches), None
+    )
+    if bad is not None:
+        failure_parts.append(
+            "vm bench produced sample(s) with errors/mismatches: "
+            f"{bad.key} errors={bad.errors} mismatches={bad.mismatches}"
+        )
+    if failure_parts:
+        failure = "; ".join(failure_parts)
         click.echo(f"vm bench failed: {failure}")
         raise ToolError(failure)
     click.echo(f"vm bench done; summary: {the_run_dir / 'summary.md'}")
+    custom_matrix = bool(
+        workload_names or concs or compression_worker_count is not None
+    )
+    if custom_matrix and not save_baseline:
+        return
     from tools.perf.baseline import try_auto_save_baseline
 
     try_auto_save_baseline(the_run_dir)
 
 
 def _run_vm_script_and_fetch(
-    settings: Settings, script: str, run_dir: Path, kind: str, *, timeout: float
+    settings: Settings,
+    script: str,
+    run_dir: Path,
+    kind: str,
+    *,
+    timeout: float,
+    guest_run: GuestRun | None = None,
+    merge_hook: Callable[[Path], list[str]] | None = None,
 ) -> VmRunResult:
+    the_guest_run = guest_run or _new_guest_run(kind)
     timed_out = False
     error: str | None = None
     exit_code: int | None = None
     fetched = False
+    merge_errors: tuple[str, ...] = ()
+    try:
+        mkdir_result = run_argv(
+            guest_argv(settings.vm_name, ["mkdir", "-p", the_guest_run.root]),
+            timeout=60.0,
+        )
+    except ToolError as exc:
+        return VmRunResult(
+            exit_code=None,
+            timed_out=False,
+            tarball_fetched=False,
+            error=f"vm {kind}: launch failed ({exc})",
+        )
+    if mkdir_result.returncode != 0:
+        return VmRunResult(
+            exit_code=None,
+            timed_out=False,
+            tarball_fetched=False,
+            error=(
+                f"vm {kind}: guest run dir creation failed: "
+                f"{mkdir_result.stdout[-200:]}"
+            ),
+        )
+    can_fetch = False
     with _prepared_guest_script(
-        settings, script, name=kind, remote=f"/tmp/{kind}.sh"
+        settings, script, name=kind, remote=the_guest_run.script_path
     ) as remote:
         try:
             result = run_argv(
-                guest_argv(settings.vm_name, ["bash", remote]),
+                _guest_runner_argv(
+                    settings,
+                    [
+                        "run",
+                        "--root",
+                        the_guest_run.root,
+                        "--run-id",
+                        the_guest_run.run_id,
+                        "--script",
+                        remote,
+                    ],
+                ),
                 timeout=timeout,
                 passthrough=True,
             )
-        except ToolError as e:
-            # limactl timeout kills only the host client — the guest script
-            # keeps running as an orphan. reap it, then salvage whatever the
-            # completed variants already wrote into vm-results
+        except CommandTimeoutError as e:
             timed_out = True
             error = f"vm {kind}: guest run hit the {timeout}s timeout ({e})"
             click.echo(error)
-            run_argv(
-                guest_argv(settings.vm_name, ["pkill", "-f", f"{kind}.sh"]),
-                timeout=60.0,
-            )
-            run_argv(
-                guest_argv(
-                    settings.vm_name,
-                    [
-                        "bash",
-                        "-c",
-                        f"tar czf /tmp/perf-results-{kind}.tgz"
-                        f" -C $HOME/asgi-webdav/vm-results {kind} || true",
-                    ],
-                ),
-                timeout=120.0,
-            )
+            status, cancel_error = _cancel_guest_run(settings, the_guest_run, 30.0)
+            diagnostics: list[str] = []
+            if cancel_error is not None:
+                diagnostics.append(cancel_error)
+            elif status == "not_started":
+                diagnostics.append("guest run had not started; no archive packed")
+            elif status in {"terminated", "already_exited"}:
+                pack_ok, pack_error = _pack_guest_run(settings, the_guest_run, kind)
+                if pack_ok:
+                    can_fetch = True
+                else:
+                    diagnostics.append(pack_error)
+            else:
+                diagnostics.append(f"timeout cleanup returned {status}")
+            if diagnostics:
+                error = f"{error}; {'; '.join(diagnostics)}"
+                click.echo(error)
+        except ToolError as e:
+            error = f"vm {kind}: launch failed ({e})"
+            click.echo(error)
         else:
             exit_code = result.returncode
+            can_fetch = True
             if result.returncode != 0:
-                # with passthrough the output went straight to the console
-                # (stdout is None); only the exit code is available then
                 error = f"vm {kind} reported failure (exit {result.returncode})"
                 click.echo(error)
-        # fetch results as a single tarball (the VM-side script packs it — args
-        # after `limactl shell --` get no guest shell, so $HOME must expand there)
-        tarball = f"/tmp/perf-results-{kind}.tgz"
-        local_tgz = run_dir / f"vm-fetch-{kind}.tgz"
-        vm_fetch_dir = run_dir / "vm-fetch"
-        shutil.rmtree(vm_fetch_dir, ignore_errors=True)
-        local_tgz.unlink(missing_ok=True)
-        try:
-            run_argv(
-                ["limactl", "cp", f"{settings.vm_name}:{tarball}", str(local_tgz)],
-                timeout=600.0,
+        if can_fetch:
+            staging_dir = Path(
+                tempfile.mkdtemp(
+                    prefix=f".vm-fetch-{the_guest_run.run_id}-", dir=run_dir
+                )
             )
-            import tarfile
-
-            if local_tgz.exists() and local_tgz.stat().st_size > 0:
-                with tarfile.open(local_tgz, "r:gz") as tar:
-                    # each member stays under <kind>/... (packed with -C vm-results)
-                    tar.extractall(path=vm_fetch_dir, filter="data")
-                _merge_vm_results(vm_fetch_dir / kind, run_dir, kind)
-                batch = archive_logs(run_dir / kind, skip_recent_seconds=0.0)
-                for failure in batch.failures:
-                    warn_on_failure(failure)
-                fetched = True
-            else:
-                click.echo(f"vm {kind}: no results tarball fetched")
-        finally:
-            shutil.rmtree(vm_fetch_dir, ignore_errors=True)
-            local_tgz.unlink(missing_ok=True)
+            local_tgz = staging_dir / "result.tgz"
+            extract_dir = staging_dir / "extract"
+            try:
+                try:
+                    run_argv(
+                        [
+                            "limactl",
+                            "cp",
+                            f"{settings.vm_name}:{the_guest_run.archive_path}",
+                            str(local_tgz),
+                        ],
+                        timeout=600.0,
+                    )
+                except ToolError as exc:
+                    if timed_out:
+                        click.echo(f"vm {kind}: results fetch failed: {exc}")
+                    else:
+                        raise
+                else:
+                    if local_tgz.exists() and local_tgz.stat().st_size > 0:
+                        try:
+                            with tarfile.open(local_tgz, "r:gz") as tar:
+                                tar.extractall(path=extract_dir, filter="data")
+                        except (tarfile.TarError, OSError) as exc:
+                            fetch_error = f"vm {kind}: invalid results archive: {exc}"
+                            click.echo(fetch_error)
+                            if error is None:
+                                error = fetch_error
+                        else:
+                            if merge_hook is not None:
+                                merge_errors = tuple(merge_hook(extract_dir))
+                            else:
+                                _merge_vm_results(extract_dir / kind, run_dir, kind)
+                            batch = archive_logs(
+                                run_dir / kind, skip_recent_seconds=0.0
+                            )
+                            for failure in batch.failures:
+                                warn_on_failure(failure)
+                            fetched = True
+                    else:
+                        click.echo(f"vm {kind}: no results tarball fetched")
+            finally:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+    if fetched:
+        _cleanup_guest_run(settings, the_guest_run)
     if not fetched and error is None:
         error = f"vm {kind}: no results tarball fetched"
     return VmRunResult(
@@ -640,6 +1096,7 @@ def _run_vm_script_and_fetch(
         timed_out=timed_out,
         tarball_fetched=fetched,
         error=error,
+        merge_errors=merge_errors,
     )
 
 

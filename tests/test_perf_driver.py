@@ -7,6 +7,12 @@ from typing import Any
 import pytest
 
 from tools.perf.tasks import driver as driver_module
+from tools.perf.workloads import WORKLOAD_TABLE, Workload
+
+PROPFIND_1_1000_GZIP = "propfind-1-1000-gzip"
+GET_64M_TEXT_GZIP_STREAM = "get-64m-text-gzip-stream"
+PROPFIND_MULTI_STATUS = 207
+HTTP_OK = 200
 
 
 class _Writer:
@@ -61,6 +67,33 @@ def _target(**kwargs: Any) -> driver_module.DriverTarget:
     return driver_module.DriverTarget(
         host="127.0.0.1", port=1, method="GET", path="/", **kwargs
     )
+
+
+def _target_for_workload(workload: Workload) -> driver_module.DriverTarget:
+    argv = [
+        "--port",
+        "1",
+        "--method",
+        workload.method,
+        "--path",
+        workload.path,
+        "--duration",
+        "1",
+    ]
+    if workload.accept_encoding is not None:
+        argv += ["--accept-encoding", workload.accept_encoding]
+    if workload.expected_status is not None:
+        argv += ["--expect-status", str(workload.expected_status)]
+    if workload.expected_content_encoding is not None:
+        argv += ["--expect-content-encoding", workload.expected_content_encoding]
+    if workload.decode_probe_every:
+        argv += ["--decode-probe-every", str(workload.decode_probe_every)]
+    if workload.body is not None:
+        argv += ["--body", workload.body]
+    for key, value in workload.headers:
+        argv += ["--header", f"{key}: {value}"]
+    args = driver_module._build_parser().parse_args(argv)
+    return driver_module._build_target(args)
 
 
 async def test_read_response_first_byte_before_body_and_keepalive() -> None:
@@ -205,3 +238,67 @@ async def test_driver_result_to_dict_keeps_null(
     data = null_result.to_dict()
     assert data["lat_ms_p50"] is None
     assert data["first_byte_ms_p50"] is None
+
+
+async def test_driver_propfind_gzip_accepts_207_and_rejects_mismatches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = _target_for_workload(WORKLOAD_TABLE[PROPFIND_1_1000_GZIP])
+    assert target.expected_status == PROPFIND_MULTI_STATUS
+    assert target.expected_content_encoding == b"gzip"
+
+    success = await _run_fake(
+        monkeypatch,
+        _response(PROPFIND_MULTI_STATUS, b"compressed", b"gzip"),
+        target,
+    )
+    assert success.requests == 1
+    assert success.errors == 0
+    assert success.mismatches == 0
+    assert success.lat_ms_p50 is not None
+    assert success.bytes_read == len(b"compressed")
+
+    wrong_status = await _run_fake(
+        monkeypatch,
+        _response(HTTP_OK, b"compressed", b"gzip"),
+        target,
+    )
+    assert wrong_status.errors == 1
+    assert wrong_status.mismatches == 1
+    assert wrong_status.lat_ms_p50 is None
+
+    wrong_encoding = await _run_fake(
+        monkeypatch,
+        _response(PROPFIND_MULTI_STATUS, b"raw", b"identity"),
+        target,
+    )
+    assert wrong_encoding.errors == 1
+    assert wrong_encoding.mismatches == 1
+    assert wrong_encoding.lat_ms_p50 is None
+
+
+async def test_driver_stream_gzip_accepts_200_gzip_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = _target_for_workload(WORKLOAD_TABLE[GET_64M_TEXT_GZIP_STREAM])
+    assert target.expected_status == HTTP_OK
+    assert target.expected_content_encoding == b"gzip"
+
+    success = await _run_fake(
+        monkeypatch,
+        _response(HTTP_OK, b"compressed-stream", b"gzip"),
+        target,
+    )
+    assert success.requests == 1
+    assert success.errors == 0
+    assert success.mismatches == 0
+    assert success.lat_ms_p50 is not None
+
+    mismatch = await _run_fake(
+        monkeypatch,
+        _response(HTTP_OK, b"raw", b"identity"),
+        target,
+    )
+    assert mismatch.errors == 1
+    assert mismatch.mismatches == 1
+    assert mismatch.lat_ms_p50 is None

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from tools.common.env import REPO_ROOT, env_float, env_int, env_int_list, env_str
+from tools.common.error import ToolError
 
 
 def _env(key: str, default: str = "") -> str:
@@ -25,6 +26,43 @@ def _env_float(key: str, default: float) -> float:
 
 def _env_int_list(key: str, default: str) -> tuple[int, ...]:
     return env_int_list("", key, default)
+
+
+def _guest_env_float(key: str, current: float) -> float:
+    raw = os.environ.get(key)
+    if raw is None:
+        return current
+    try:
+        return float(raw)
+    except ValueError:
+        raise ToolError(f"env var {key!r} must be a number, got {raw!r}") from None
+
+
+def _guest_env_int(key: str, current: int) -> int:
+    raw = os.environ.get(key)
+    if raw is None:
+        return current
+    try:
+        return int(raw)
+    except ValueError:
+        raise ToolError(f"env var {key!r} must be an integer, got {raw!r}") from None
+
+
+def _guest_env_int_list(key: str, current: tuple[int, ...]) -> tuple[int, ...]:
+    raw = os.environ.get(key)
+    if raw is None:
+        return current
+    values: list[int] = []
+    for part in (piece.strip() for piece in raw.split(",")):
+        if not part:
+            continue
+        try:
+            values.append(int(part))
+        except ValueError:
+            raise ToolError(
+                f"env var {key!r} must be csv integers, got {raw!r}"
+            ) from None
+    return tuple(values)
 
 
 PROBE_TIMEOUT = 20.0
@@ -58,6 +96,26 @@ class Settings:
     vm_template: str
     vm_disk: int
     apt_mirror: str
+
+    @classmethod
+    def load_guest_bench(cls) -> Settings:
+        """Load settings for a controlled guest bench run.
+
+        The VM exports the effective bench values into the process environment;
+        for those keys, the process environment takes precedence over any
+        cwd-discovered .env file.
+        """
+        base = cls.load()
+        return replace(
+            base,
+            duration=_guest_env_float("TOOLS_PERF_DURATION", base.duration),
+            repeats=_guest_env_int("TOOLS_PERF_REPEATS", base.repeats),
+            warmup=_guest_env_int("TOOLS_PERF_WARMUP", base.warmup),
+            concurrencies=_guest_env_int_list(
+                "TOOLS_PERF_CONCURRENCIES", base.concurrencies
+            ),
+            cooldown=_guest_env_float("TOOLS_PERF_COOLDOWN", base.cooldown),
+        )
 
     @classmethod
     def load(cls) -> Settings:

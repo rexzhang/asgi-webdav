@@ -11,7 +11,7 @@
         - gzip/deflate/zstd selection from multi-value Accept-Encoding with q-values, Vary, weak ETags, 406 handling, and 206/416/no-body/HEAD hard bypasses
 - Performance:
     - perf(compression): stream gzip and offload bounded large-response compression
-        - zlib streaming with aggregated ASGI body writes; per-loop worker pools controlled by compression.worker_count (default 1, range 0..64), with sync fallback when lifespan state is unavailable
+        - zlib streaming with aggregated ASGI body writes; per-loop worker pools controlled by compression.worker_count (default 2, range 0..64), with sync fallback when lifespan state is unavailable
     - perf(tools): add compression benchmarks and null-safe comparison reports
         - stdlib driver records first-byte, first-body, and decodable latency; compare/trend/py-versions/report paths render null metrics as n/a; fixture manifests verify new compression samples
     - perf(tools): compress performance test logs after server exit
@@ -23,6 +23,11 @@
     - chore(tools): remove the FT+JIT performance leg and JIT control pass
         - Drop the FT+JIT VM variant and nojit A/B control from bench/compat/setup, JIT detection and metadata from interpreter probes, and the nogil+jit py-versions axis
         - Prune JIT samples and metadata from the rolling baseline snapshot
+    - perf(tools): configure compression workers and VM workloads
+        - Add compression.worker_count config/TOML support and --compression-worker-count for host and VM bench
+        - Default perf benchmark worker_count to min(4, CPU cores - 1) when not specified explicitly
+        - Support explicit -w/-c VM bench matrices plus duration-based get-64m-text-gzip-stream, and fix propfind-1-1000-gzip expected status 207
+        - Record per-label matrix manifests, aggregate repeat errors/mismatches, fetch effective configs and guard run-dir reuse
 - Template system:
     - feat: whole-server template system — configurable Jinja2 HTML templates for the directory browser, 401 error page, and admin pages
     - feat: `template_dir` config (env `WEBDAV_TEMPLATE_DIR`, CLI `--template-dir`) overrides bundled templates per file, with custom-dir-first resolution and bundled fallback

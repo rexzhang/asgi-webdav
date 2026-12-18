@@ -10,7 +10,9 @@ import pytest
 from asgi_webdav.config import Compression, Config
 from asgi_webdav.constants import (
     COMPRESSION_SYNC_MAX_SIZE,
+    COMPRESSION_WORKER_COUNT_MAX,
     COMPRESSION_WORKER_FIRST_BATCH_SIZE,
+    DEFAULT_COMPRESSION_WORKER_COUNT,
     DAVResponseContentEncoding,
     DAVResponseContentType,
     DAVSenderName,
@@ -35,6 +37,10 @@ ONE_SHOT_SIZE = COMPRESSION_SYNC_MAX_SIZE + 1
 FIRST_STREAM_CHUNK = b"a" * COMPRESSION_WORKER_FIRST_BATCH_SIZE
 SECOND_STREAM_CHUNK = b"b" * COMPRESSION_SYNC_MAX_SIZE
 SMALL_SIZE = 100
+DISABLED_WORKER_COUNT = 0
+EXPECTED_DEFAULT_WORKER_COUNT = 2
+PARALLEL_WORKER_COUNT = 2
+INVALID_WORKER_COUNT = COMPRESSION_WORKER_COUNT_MAX + 1
 
 
 def headers_lower(fake_send: ASGIFakeSend) -> dict[bytes, bytes]:
@@ -384,6 +390,26 @@ async def test_worker_service_limit_and_cancel_keeps_slot() -> None:
     await service.close()
 
 
+async def test_worker_service_allows_parallel_tasks_for_worker_count_two() -> None:
+    service = CompressionService(PARALLEL_WORKER_COUNT)
+    started = [threading.Event() for _ in range(PARALLEL_WORKER_COUNT)]
+    gate = threading.Event()
+
+    def task(index: int) -> int:
+        started[index].set()
+        assert gate.wait(2)
+        return index
+
+    first = asyncio.create_task(service.run(lambda: task(0)))
+    second = asyncio.create_task(service.run(lambda: task(1)))
+    assert await asyncio.to_thread(started[0].wait, 2)
+    assert await asyncio.to_thread(started[1].wait, 2)
+    gate.set()
+    assert await first == 0
+    assert await second == 1
+    await service.close()
+
+
 async def test_worker_service_close_rejects_waiters() -> None:
     service = CompressionService(1)
     started = threading.Event()
@@ -458,7 +484,7 @@ async def test_lifespan_wrapper_skips_pool_when_disabled_or_zero() -> None:
         return None
 
     for config in (
-        Config(compression=Compression(worker_count=0)),
+        Config(compression=Compression(worker_count=DISABLED_WORKER_COUNT)),
         Config(compression=Compression(enable=False)),
     ):
         wrapper = CompressionLifespanWrapper(inner, config)
@@ -481,8 +507,13 @@ async def test_lifespan_wrapper_skips_pool_when_disabled_or_zero() -> None:
         ]
 
 
+def test_compression_default_worker_count() -> None:
+    assert DEFAULT_COMPRESSION_WORKER_COUNT == EXPECTED_DEFAULT_WORKER_COUNT
+    assert Compression().worker_count == EXPECTED_DEFAULT_WORKER_COUNT
+
+
 def test_compression_config_validation() -> None:
-    for value in (True, -1, 65, 1.5, "1"):
+    for value in (True, -1, INVALID_WORKER_COUNT, 1.5, "1"):
         with pytest.raises(ValueError):
             Compression(worker_count=value)  # type: ignore[arg-type]
 

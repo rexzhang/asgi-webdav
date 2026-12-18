@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -12,6 +13,50 @@ from tools.common.error import ToolError
 from tools.common.proc import run_argv
 from tools.perf.settings import PROBE_TIMEOUT, Settings, scrub_child_env
 from tools.perf.workloads import Workload
+
+DRIVER_REQUEST_TIMEOUT_S = 30.0
+LOADGEN_PROCESS_TIMEOUT_MIN_S = 120.0
+LOADGEN_PROCESS_TIMEOUT_MARGIN_S = 5.0
+REGULAR_DURATION_GRACE_S = 5.0
+REGULAR_COUNT_REQUEST_BUDGET_S = 2.0
+REGULAR_COUNT_TIMEOUT_CAP_S = 60.0
+COMPRESSION_COUNT_REQUEST_BUDGET_S = 5.0
+COMPRESSION_COUNT_TIMEOUT_CAP_S = 120.0
+
+
+def _count_waves(count_mode: int, concurrency: int) -> int:
+    return math.ceil(count_mode / max(1, concurrency))
+
+
+def estimate_load_timeout(
+    workload: Workload, concurrency: int, duration: float
+) -> float:
+    if workload.driver_only:
+        if workload.count_mode is None:
+            return duration + 2.0 * DRIVER_REQUEST_TIMEOUT_S
+        waves = _count_waves(workload.count_mode, concurrency)
+        return min(
+            COMPRESSION_COUNT_TIMEOUT_CAP_S,
+            max(
+                duration + 2.0 * DRIVER_REQUEST_TIMEOUT_S,
+                waves * COMPRESSION_COUNT_REQUEST_BUDGET_S,
+            ),
+        )
+    if workload.count_mode is None:
+        return duration + REGULAR_DURATION_GRACE_S
+    waves = _count_waves(workload.count_mode, concurrency)
+    return min(
+        REGULAR_COUNT_TIMEOUT_CAP_S,
+        waves * REGULAR_COUNT_REQUEST_BUDGET_S + REGULAR_DURATION_GRACE_S,
+    )
+
+
+def _process_timeout(workload: Workload, concurrency: int, duration: float) -> float:
+    return max(
+        LOADGEN_PROCESS_TIMEOUT_MIN_S,
+        estimate_load_timeout(workload, concurrency, duration)
+        + LOADGEN_PROCESS_TIMEOUT_MARGIN_S,
+    )
 
 
 def _json_get(
@@ -93,7 +138,7 @@ def run_driver_load(
         "--auth",
         "username:password",
         "--timeout",
-        "30",
+        str(int(DRIVER_REQUEST_TIMEOUT_S)),
     ]
     if count is not None:
         argv += ["--requests", str(count)]
@@ -113,7 +158,7 @@ def run_driver_load(
         argv += ["--header", f"{key}: {value}"]
     result = run_argv(
         argv,
-        timeout=max(120.0, (duration + 60.0) * 4),
+        timeout=_process_timeout(workload, concurrency, duration),
         env={**scrub_child_env(), **(env_extra or {})},
     )
     if result.returncode != 0:
@@ -153,7 +198,7 @@ def run_oha_load(
     for key, value in workload.headers:
         argv += ["-H", f"{key}: {value}"]
     argv.append(f"http://127.0.0.1:{port}{workload.path}")
-    result = run_argv(argv, timeout=max(120.0, (duration + 60.0) * 4))
+    result = run_argv(argv, timeout=_process_timeout(workload, concurrency, duration))
     if result.returncode != 0:
         msg = f"oha failed: {result.stdout[-500:]}"
         raise ToolError(msg)

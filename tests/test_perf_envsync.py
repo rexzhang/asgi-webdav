@@ -372,7 +372,18 @@ def test_preflight_syncs_after_discovery_and_prints_sleep_guard(
 def test_measurement_commands_sync_after_discovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings = cast(Settings, SimpleNamespace(fixtures_dir=tmp_path / "fixtures"))
+    settings = cast(
+        Settings,
+        SimpleNamespace(
+            fixtures_dir=tmp_path / "fixtures",
+            loadgen="driver",
+            duration=1.0,
+            repeats=1,
+            warmup=0,
+            concurrencies=(1,),
+            cooldown=0.0,
+        ),
+    )
     interpreter = Interpreter(label="py315", path=tmp_path / "python", available=True)
     calls: list[str] = []
 
