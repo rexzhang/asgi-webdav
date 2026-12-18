@@ -133,9 +133,10 @@
         - PUT probe 化 + 缓冲剥离已实施(26-11-04): precheck+建临时+首块 1 跳、末块 close+replace 融合, 单事件 body 2 跳(ASGI 分帧必有空终止事件), 旧流式 ~7 跳; host put-4k 较旧流式 1.45~1.68x、较缓冲态 -18~-40%(+1 finish 跳的代价, 用户决策剥离); put_buffer_max_size 配置键移除(解析器忽略旧键); 大文件每 PUT 省 3 跳(2+n vs 5+n)
         - 可选后续: 每跳批读(大文件 hop 优化)、stat 融合(无 range GET 进一步压缩)、close 融合末读; PUT/GET buffer 下移生成器层
         - COPY/DELETE/MOVE 预检合并(消除 rmtree/copy2 事件循环阻塞, 现有 bench 矩阵无此 workload)留作后续独立小改动
-    ☐ D3 FT 腿回退复核(测量可信度)
+    ✔ D3 FT 腿回退复核(测量可信度) @done(26-12-18 15:51)
         - 信号: v2.2.1 报告 FT 三腿(py315t/py315tjit/nojit)GET/HEAD -23%~-52% 而同场 GIL 腿 flat、代码零改动; FT 解释器固定 tarball 带缓存构建已排除漂移; 另 lima propfind 跨日波动 ±20%
         - 动作: 复跑 vm bench(~1-2h 无人值守), 用 FT/GIL 腿比值(非绝对值)与 v2.2.0 基线判定是否复现; 不复现按先例归档机器状态噪声, 复现开调查(VM venv uvloop/httptools 版本、VM 负载); 可随 D1/D2 验证同场执行
+        - 复核(26-12-18): 全矩阵与同 VM 旧代码 A/B 均未复现 FT 并发退化; 旧基线 FT 数值归档为采集环境异常
     ☐ OPTIONS 管线短路已评估, 搁置(26-11-05)
         - 方案: 权限检查保留(OPTIONS 响应即暴露路径已映射, 401/403 是存在性屏蔽), 跳过 update_distribute_info/parser_body/分发链尾 + provider 预建响应头模板; 预估省 1.5~4µs(app 侧约 26µs), host c16 +2~5%、lima c16 +5~15%
         - 判定: 低于 compare ±10% improved 判定带(先例 get/put 专项 1.19~1.75x), OPTIONS 为挂载级低频方法且 perf workload 角色是管线开销探针/回归观察面, 收益不抵全流程成本; 有效杠杆为共享开销削减(认证缓存去锁, 随重构 auth.py 实施)

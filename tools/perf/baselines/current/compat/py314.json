@@ -15,44 +15,44 @@
   "pytest": {
     "exit_code": 0,
     "failed": 0,
-    "passed": 739,
-    "tail": "rex/p/asgi-webdav/.venv314/lib/python3.14/site-packages/asyncssh/crypto/misc.py:36: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n    PyCAPublicKey = Union[dsa.DSAPublicKey, rsa.RSAPublicKey,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n739 passed, 1 xfailed, 2 warnings in 5.89s\n"
+    "passed": 741,
+    "tail": "rex/p/asgi-webdav/.venv314/lib/python3.14/site-packages/asyncssh/crypto/misc.py:36: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n    PyCAPublicKey = Union[dsa.DSAPublicKey, rsa.RSAPublicKey,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n741 passed, 1 xfailed, 2 warnings in 5.82s\n"
   },
   "smoke": {
     "event_loop": "uvloop",
     "get-4k": {
       "errors": 0,
-      "requests": 22440,
+      "requests": 22554,
       "status_counts": {
-        "2xx": 22440
+        "2xx": 22554
       }
     },
     "options": {
       "errors": 0,
-      "requests": 59572,
+      "requests": 57166,
       "status_counts": {
-        "2xx": 59572
+        "2xx": 57166
       }
     },
     "propfind-1-100": {
       "errors": 0,
-      "requests": 877,
+      "requests": 838,
       "status_counts": {
-        "2xx": 877
+        "2xx": 838
       }
     },
     "put-4k": {
       "errors": 0,
-      "requests": 24455,
+      "requests": 23763,
       "status_counts": {
-        "2xx": 24455
+        "2xx": 23763
       }
     },
     "put-stress": {
       "errors": 0,
-      "requests": 24024,
+      "requests": 23633,
       "status_counts": {
-        "2xx": 24024
+        "2xx": 23633
       }
     }
   }
