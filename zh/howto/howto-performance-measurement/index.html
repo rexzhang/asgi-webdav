@@ -63,13 +63,13 @@
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/tippy.css">
     
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
+    
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/shift-away.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/light.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/material.css">
-    
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/backdrop.css">
     
@@ -79,13 +79,13 @@
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/tippy.css">
     
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
+    
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/shift-away.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/light.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/material.css">
-    
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/backdrop.css">
     
@@ -2208,7 +2208,7 @@
                   
 
 <h1 id="gil-ft">性能测量与兼容性验证指南（GIL / FT）<a class="headerlink" href="#gil-ft" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-10-13'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-10-13T06:15:56+00:00'>2026-10-13</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-17'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-17T15:08:35+00:00'>2026-12-17</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-10-13'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-10-13T06:15:56+00:00'>2026-10-13</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-18'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-18T13:21:34+00:00'>2026-12-18</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
 
 <p>本项目附带一套测量工具（<code>tools/perf</code>，入口 <code>python -m tools.perf</code>），用于检查两个方向的问题：</p>
 <ol>
@@ -2428,36 +2428,54 @@
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>compat<span class="w">       </span><span class="c1"># pytest 全套 + 冒烟负载 + 环境采集</span>
 </span></code></pre></div>
 <p>macOS 上 brew 无 FT 构建，FT 腿只在 lima VM 内检查。</p>
+<p>FT 压缩卸载/并行优化验证要点：</p>
+<ul>
+<li><code>compression.worker_count</code> 默认 <code>2</code>，把大响应压缩移出事件循环并允许不同响应并行压缩；<code>0</code> 表示事件循环同步压缩，<code>1</code> 只卸载不并行，<code>2</code> 及以上允许并发压缩任务。用户可按可用 CPU 核数调整（建议为事件循环和其他工作预留余量，可参考 <code>CPU 核数 - 1</code>）。性能测试未显式指定 <code>--compression-worker-count</code> 时统一按 <code>min(4, CPU 核数 - 1)</code> 计算：host 取宿主核数，VM 取 guest 核数。单并发只验证压缩通路，不能验证跨响应并行。</li>
+<li><code>vm bench</code> 支持 <code>-w/--workload</code>、<code>-c/--concurrency</code> 与 <code>--compression-worker-count</code> 选择专项矩阵；<code>-w</code>/<code>-c</code> 会覆盖 <code>--quick</code> 默认，且并发必须为正整数。</li>
+<li>并发压缩对照应使用持续负载 <code>get-64m-text-gzip-stream</code>，配合 <code>propfind-1-1000-gzip</code>（PROPFIND 返回 207）与 <code>get-4k-text-gzip</code>（小响应对照）。每档使用独立 <code>--run-dir</code>，串行执行并分别检查 <code>py315-lima</code>（GIL）与 <code>py315t-lima</code>（FT）两条 VM 腿；zlib 在 GIL 构建下也会释放 GIL，因此应比较两腿随 <code>worker_count</code> 变化的增量，而不是只看 GIL 与 FT 的绝对值。专项矩阵默认不自动保存基线，需要保存时加 <code>--save-baseline</code>。</li>
+<li>结果中 <code>errors</code> 与 <code>mismatches</code> 必须为 0；<code>vm bench</code> 任一不满足会以非零退出。run 目录内 <code>bench/&lt;label&gt;/matrix.json</code> 记录生效参数与 <code>generated_at</code>（生成时间），<code>bench/&lt;label&gt;/config-*.toml</code> 保存本次服务器配置，用于核对。<code>errors</code>/<code>mismatches</code> 是全部有效 repeats 的总数，<code>requests</code> 与延迟取代表性的中位吞吐 repeat，不能用两者相除计算错误率；<code>server_cpu_s</code> 是平均每轮 CPU，换算 CPU/请求时使用代表轮 <code>requests</code> 并标注为近似值。</li>
+</ul>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># 示例：GIL/FT 两腿在 VM 内分别跑 worker_count=0/1/2（每档独立 run-dir，严格串行）</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>bench<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span>-w<span class="w"> </span>get-64m-text-gzip-stream<span class="w"> </span>-w<span class="w"> </span>propfind-1-1000-gzip<span class="w"> </span>-w<span class="w"> </span>get-4k-text-gzip<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span>-c<span class="w"> </span><span class="m">4</span><span class="w"> </span>-c<span class="w"> </span><span class="m">16</span><span class="w"> </span>--compression-worker-count<span class="w"> </span><span class="m">0</span><span class="w"> </span>--run-dir<span class="w"> </span>output/perf/run-compress-w0
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>bench<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span>-w<span class="w"> </span>get-64m-text-gzip-stream<span class="w"> </span>-w<span class="w"> </span>propfind-1-1000-gzip<span class="w"> </span>-w<span class="w"> </span>get-4k-text-gzip<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">  </span>-c<span class="w"> </span><span class="m">4</span><span class="w"> </span>-c<span class="w"> </span><span class="m">16</span><span class="w"> </span>--compression-worker-count<span class="w"> </span><span class="m">1</span><span class="w"> </span>--run-dir<span class="w"> </span>output/perf/run-compress-w1
+</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>bench<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span>-w<span class="w"> </span>get-64m-text-gzip-stream<span class="w"> </span>-w<span class="w"> </span>propfind-1-1000-gzip<span class="w"> </span>-w<span class="w"> </span>get-4k-text-gzip<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-6-10"><a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">  </span>-c<span class="w"> </span><span class="m">4</span><span class="w"> </span>-c<span class="w"> </span><span class="m">16</span><span class="w"> </span>--compression-worker-count<span class="w"> </span><span class="m">2</span><span class="w"> </span>--run-dir<span class="w"> </span>output/perf/run-compress-w2
+</span></code></pre></div>
 <h3 id="45">4.5 性能趋势回看<a class="headerlink" href="#45" title="Permanent link">&para;</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>report<span class="w">                           </span><span class="c1"># 集成趋势报告（主推）</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>baseline<span class="w"> </span>plot<span class="w">                    </span><span class="c1"># 临时指标切片（默认 rps）</span>
-</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>baseline<span class="w"> </span>plot<span class="w"> </span>--metric<span class="w"> </span>p99<span class="w"> </span>-w<span class="w"> </span>get-4k<span class="w"> </span>-w<span class="w"> </span>propfind-1-1000<span class="w"> </span>-c<span class="w"> </span><span class="m">16</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>report<span class="w">                           </span><span class="c1"># 集成趋势报告（主推）</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>baseline<span class="w"> </span>plot<span class="w">                    </span><span class="c1"># 临时指标切片（默认 rps）</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>baseline<span class="w"> </span>plot<span class="w"> </span>--metric<span class="w"> </span>p99<span class="w"> </span>-w<span class="w"> </span>get-4k<span class="w"> </span>-w<span class="w"> </span>propfind-1-1000<span class="w"> </span>-c<span class="w"> </span><span class="m">16</span>
 </span></code></pre></div>
 <p><code>report</code> 把所有已存基线（output 库）串成集成趋势报告写入 <code>output/perf/report/trend/</code>（命名与保留规则见 §10）：KPI 磁贴（首基线 → 最新基线）+ 每视图图表（html 内嵌 + svg/md 附属）。<code>baseline plot</code> 保留用于临时切一个指标/子集看折线。零绘图依赖（纯 stdlib SVG）。</p>
 <h2 id="5">5. 版本发布完整性能测试流程<a class="headerlink" href="#5" title="Permanent link">&para;</a></h2>
 <p>完整性能测试 = <strong>所有环境</strong>（macOS host + lima VM）× <strong>所有解释器</strong>（host：py314、py315；VM：py315-lima、py315t-lima）× 默认 workload（9 项）× 并发（&frac14;/16）× 5 次取中位；压缩专项 workload 是显式选择项，不计入默认 9 项。仅跑 host 腿不算完整测试。</p>
 <p>所有腿通过 <code>--run-dir</code> 合并进同一 run 目录；<strong>严格串行执行</strong>（lima VM 与宿主共享 CPU，并行互污）：</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nv">RUN</span><span class="o">=</span>output/perf/run-&lt;时间戳&gt;
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># ① host bench（全 workload × c1/4/16）</span>
-</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>bench<span class="w">      </span>--run-dir<span class="w"> </span><span class="nv">$RUN</span>
-</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1"># ② host compat（pytest 全套 + 冒烟）</span>
-</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>compat<span class="w">     </span>--run-dir<span class="w"> </span><span class="nv">$RUN</span>
-</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="c1"># ③ 同步源码到 VM</span>
-</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>sync-repo
-</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="c1"># ④ VM 三解释器 compat</span>
-</span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>compat<span class="w">  </span>--run-dir<span class="w"> </span><span class="nv">$RUN</span>
-</span><span id="__span-7-11"><a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="c1"># ⑤ VM bench（结束自动 save 一份 output 库基线）</span>
-</span><span id="__span-7-12"><a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>bench<span class="w">   </span>--run-dir<span class="w"> </span><span class="nv">$RUN</span>
-</span><span id="__span-7-13"><a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="c1"># ⑥ 版本对比——必须在 promote 之前（A 默认 = 代码库 current 基线）</span>
-</span><span id="__span-7-14"><a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>compare<span class="w"> </span><span class="nv">$RUN</span><span class="w"> </span>--output<span class="w"> </span>output/perf/report/releases/&lt;名&gt;-res/&lt;名&gt;.md
-</span><span id="__span-7-15"><a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a><span class="c1"># ⑦ 入输出仓（趋势数据源；⑤ 已自动 save 时跳过）</span>
-</span><span id="__span-7-16"><a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>baseline<span class="w"> </span>save<span class="w"> </span><span class="nv">$RUN</span>
-</span><span id="__span-7-17"><a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a><span class="c1"># ⑧ 更新代码库滚动基线（工作树脏时需 --force，meta 如实记录 git_dirty）</span>
-</span><span id="__span-7-18"><a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>baseline<span class="w"> </span>promote<span class="w"> </span><span class="nv">$RUN</span><span class="w"> </span><span class="o">[</span>--force<span class="o">]</span>
-</span><span id="__span-7-19"><a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a><span class="c1"># ⑨ 三报告（releases 图文 / py-versions / trend），命名与布局见 §10</span>
-</span><span id="__span-7-20"><a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>report
-</span><span id="__span-7-21"><a id="__codelineno-7-21" name="__codelineno-7-21" href="#__codelineno-7-21"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>py-versions
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nv">RUN</span><span class="o">=</span>output/perf/run-&lt;时间戳&gt;
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="c1"># ① host bench（全 workload × c1/4/16）</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>bench<span class="w">      </span>--run-dir<span class="w"> </span><span class="nv">$RUN</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="c1"># ② host compat（pytest 全套 + 冒烟）</span>
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>compat<span class="w">     </span>--run-dir<span class="w"> </span><span class="nv">$RUN</span>
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="c1"># ③ 同步源码到 VM</span>
+</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>sync-repo
+</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="c1"># ④ VM 三解释器 compat</span>
+</span><span id="__span-8-10"><a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>compat<span class="w">  </span>--run-dir<span class="w"> </span><span class="nv">$RUN</span>
+</span><span id="__span-8-11"><a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="c1"># ⑤ VM bench（结束自动 save 一份 output 库基线）</span>
+</span><span id="__span-8-12"><a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>bench<span class="w">   </span>--run-dir<span class="w"> </span><span class="nv">$RUN</span>
+</span><span id="__span-8-13"><a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="c1"># ⑥ 版本对比——必须在 promote 之前（A 默认 = 代码库 current 基线）</span>
+</span><span id="__span-8-14"><a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>compare<span class="w"> </span><span class="nv">$RUN</span><span class="w"> </span>--output<span class="w"> </span>output/perf/report/releases/&lt;名&gt;-res/&lt;名&gt;.md
+</span><span id="__span-8-15"><a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="c1"># ⑦ 入输出仓（趋势数据源；⑤ 已自动 save 时跳过）</span>
+</span><span id="__span-8-16"><a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>baseline<span class="w"> </span>save<span class="w"> </span><span class="nv">$RUN</span>
+</span><span id="__span-8-17"><a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a><span class="c1"># ⑧ 更新代码库滚动基线（工作树脏时需 --force，meta 如实记录 git_dirty）</span>
+</span><span id="__span-8-18"><a id="__codelineno-8-18" name="__codelineno-8-18" href="#__codelineno-8-18"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>baseline<span class="w"> </span>promote<span class="w"> </span><span class="nv">$RUN</span><span class="w"> </span><span class="o">[</span>--force<span class="o">]</span>
+</span><span id="__span-8-19"><a id="__codelineno-8-19" name="__codelineno-8-19" href="#__codelineno-8-19"></a><span class="c1"># ⑨ 三报告（releases 图文 / py-versions / trend），命名与布局见 §10</span>
+</span><span id="__span-8-20"><a id="__codelineno-8-20" name="__codelineno-8-20" href="#__codelineno-8-20"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>report
+</span><span id="__span-8-21"><a id="__codelineno-8-21" name="__codelineno-8-21" href="#__codelineno-8-21"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>py-versions
 </span></code></pre></div>
 <p>releases html 的图文由 <code>render_release_metric_svgs</code>（每解释器×变体一张 A/B 分组柱状图）+ <code>render_compare_html</code> 组装，编排方式见 tools/perf 内三报告的生成调用。</p>
 <p>判定要点：</p>
