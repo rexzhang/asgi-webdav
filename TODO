@@ -68,6 +68,7 @@
         ☐ If-Range 头非 etag 值(日期形态)缺少格式/GMT 校验 (asgi_webdav/request.py:60)
     ✔ DAVPath 测试覆盖 @done(25-12-29)
     ☐ 重构Lock 实现
+        - DAVLockKeeper 后续整体重构锁机制（目标：性能与 FT/free-threading）
         ✔ 消除 mypy 告警 @done(26-01-07)
         ✔ 状态码 423 Locked 支持 @done(26-01-06)
             - https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/423

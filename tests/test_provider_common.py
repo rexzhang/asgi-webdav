@@ -10,6 +10,8 @@ from pytest_mock import MockerFixture
 from asgi_webdav.config import Config
 from asgi_webdav.constants import (
     DAVCreationDatePrecision,
+    DAVDepth,
+    DAVLockObj,
     DAVLockScope,
     DAVPath,
     DAVRangeType,
@@ -25,6 +27,7 @@ from asgi_webdav.exceptions import DAVCodingError, DAVException
 from asgi_webdav.lock import DAVLockKeeper
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
 from asgi_webdav.provider.common import DAVProvider, get_response_content_range
+from asgi_webdav.request import DAVRequest
 
 from .kits.asgi import create_dav_request_object
 from .kits.lock import (
@@ -36,6 +39,10 @@ from .kits.lock import (
 
 DEFAULT_PREFIX = DAVPath("/prefix")
 CREATIONDATE_TIMESTAMP = 1_767_225_600.879222
+COLLECTION_PATH = DAVPath("/collection")
+MEMBER_PATH = COLLECTION_PATH.add_child("member")
+ANCESTOR_PATH = DAVPath("/ancestor")
+ANCESTOR_CHILD_PATH = ANCESTOR_PATH.add_child("child")
 
 
 @pytest.fixture
@@ -1174,14 +1181,280 @@ async def test_do_put_gates(dav_provider: DAVProvider, mocker: MockerFixture) ->
 # ---- RFC 4918 9.6 DELETE ----
 
 
+def _create_delete_request(path: DAVPath, if_header: str | None = None) -> DAVRequest:
+    headers = {"if": if_header} if if_header is not None else None
+    return create_dav_request_object(method="DELETE", path=path.raw, headers=headers)
+
+
+async def _new_provider_lock(
+    dav_provider: DAVProvider,
+    path: DAVPath = RES_PATH_1,
+    *,
+    depth: DAVDepth = DAVDepth.INFINITY,
+    scope: DAVLockScope = DAVLockScope.EXCLUSIVE,
+) -> DAVLockObj:
+    lock_obj = await dav_provider.lock_keeper.new(
+        RES_OWNER_1,
+        path,
+        depth=depth,
+        scope=scope,
+    )
+    assert lock_obj is not None
+    return lock_obj
+
+
+def _mock_provider_do_delete(
+    dav_provider: DAVProvider,
+    *,
+    return_value: int = 204,
+    side_effect: Exception | None = None,
+) -> AsyncMock:
+    mock_do_delete = AsyncMock(return_value=return_value, side_effect=side_effect)
+    dav_provider._do_delete = mock_do_delete  # type: ignore[method-assign]
+    return mock_do_delete
+
+
 @pytest.mark.asyncio
 async def test_do_delete_locked(dav_provider: DAVProvider) -> None:
-    request = create_dav_request_object(method="DELETE", path=RES_PATH_1.raw)
+    request = _create_delete_request(RES_PATH_1)
     await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
 
     response = await dav_provider.do_delete(request)
 
     assert response.status == 423
+
+
+@pytest.mark.asyncio
+async def test_do_delete_requires_lock_token(dav_provider: DAVProvider) -> None:
+    lock_obj = await _new_provider_lock(dav_provider)
+    mock_do_delete = _mock_provider_do_delete(dav_provider)
+
+    # no If header -> 423
+    response = await dav_provider.do_delete(_create_delete_request(RES_PATH_1))
+    assert response.status == 423
+
+    # wrong token -> 423
+    response = await dav_provider.do_delete(
+        _create_delete_request(
+            RES_PATH_1,
+            if_header=f"(<opaquelocktoken:{uuid4()}>)",
+        )
+    )
+    assert response.status == 423
+
+    mock_do_delete.assert_not_awaited()
+    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("http_status", [200, 202, 204])
+async def test_do_delete_success_releases_locks(
+    dav_provider: DAVProvider, http_status: int
+) -> None:
+    lock_obj = await _new_provider_lock(dav_provider)
+    mock_do_delete = _mock_provider_do_delete(dav_provider, return_value=http_status)
+
+    request = _create_delete_request(
+        RES_PATH_1,
+        if_header=f"(<opaquelocktoken:{lock_obj.token}>)",
+    )
+    response = await dav_provider.do_delete(request)
+
+    assert response.status == http_status
+    mock_do_delete.assert_awaited_once()
+    assert await dav_provider.lock_keeper.get(lock_obj.token) is None
+    assert await dav_provider.lock_keeper.has_lock(RES_PATH_1) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("http_status", [201, 403, 404])
+async def test_do_delete_other_status_keeps_locks(
+    dav_provider: DAVProvider, http_status: int
+) -> None:
+    lock_obj = await _new_provider_lock(dav_provider)
+    mock_do_delete = _mock_provider_do_delete(dav_provider, return_value=http_status)
+
+    request = _create_delete_request(
+        RES_PATH_1,
+        if_header=f"(<opaquelocktoken:{lock_obj.token}>)",
+    )
+    response = await dav_provider.do_delete(request)
+
+    assert response.status == http_status
+    mock_do_delete.assert_awaited_once()
+    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+
+
+@pytest.mark.asyncio
+async def test_do_delete_exception_keeps_locks(dav_provider: DAVProvider) -> None:
+    lock_obj = await _new_provider_lock(dav_provider)
+    _mock_provider_do_delete(
+        dav_provider,
+        side_effect=RuntimeError("delete failed"),
+    )
+
+    request = _create_delete_request(
+        RES_PATH_1,
+        if_header=f"(<opaquelocktoken:{lock_obj.token}>)",
+    )
+    with pytest.raises(RuntimeError, match="delete failed"):
+        await dav_provider.do_delete(request)
+
+    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+
+
+@pytest.mark.asyncio
+async def test_do_delete_precondition_failed_412(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    lock_obj = await _new_provider_lock(dav_provider)
+    mock_do_delete = _mock_provider_do_delete(dav_provider)
+    mocker.patch(
+        "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
+        return_value=HEADER_IF_ETAG_1,
+    )
+    request = _create_delete_request(RES_PATH_1)
+    request.lock_ifs = [
+        DAVRequestIf(
+            RES_PATH_1,
+            [
+                [
+                    DAVRequestIfCondition(
+                        False, DAVRequestIfConditionType.TOKEN, str(lock_obj.token)
+                    ),
+                    DAVRequestIfCondition(
+                        False, DAVRequestIfConditionType.ETAG, "wrong etag"
+                    ),
+                ],
+            ],
+        )
+    ]
+
+    response = await dav_provider.do_delete(request)
+
+    assert response.status == 412
+    mock_do_delete.assert_not_awaited()
+    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+
+
+@pytest.mark.asyncio
+async def test_do_delete_shared_locks_require_all_tokens(
+    dav_provider: DAVProvider,
+) -> None:
+    lock_obj1 = await _new_provider_lock(dav_provider, scope=DAVLockScope.SHARED)
+    lock_obj2 = await _new_provider_lock(dav_provider, scope=DAVLockScope.SHARED)
+    mock_do_delete = _mock_provider_do_delete(dav_provider)
+
+    # only one of the shared lock tokens -> 423
+    request = _create_delete_request(
+        RES_PATH_1,
+        if_header=f"(<opaquelocktoken:{lock_obj1.token}>)",
+    )
+    response = await dav_provider.do_delete(request)
+    assert response.status == 423
+    assert await dav_provider.lock_keeper.get(lock_obj1.token) is lock_obj1
+    assert await dav_provider.lock_keeper.get(lock_obj2.token) is lock_obj2
+
+    # both shared lock tokens -> 204, both released
+    request = _create_delete_request(
+        RES_PATH_1,
+        if_header=(
+            f"(<opaquelocktoken:{lock_obj1.token}> "
+            f"<opaquelocktoken:{lock_obj2.token}>)"
+        ),
+    )
+    response = await dav_provider.do_delete(request)
+    assert response.status == 204
+    mock_do_delete.assert_awaited_once()
+    assert await dav_provider.lock_keeper.get(lock_obj1.token) is None
+    assert await dav_provider.lock_keeper.get(lock_obj2.token) is None
+
+
+@pytest.mark.asyncio
+async def test_do_delete_collection_member_lock(
+    dav_provider: DAVProvider,
+) -> None:
+    lock_obj = await _new_provider_lock(dav_provider, MEMBER_PATH)
+    mock_do_delete = _mock_provider_do_delete(dav_provider)
+
+    # no If header -> 423
+    response = await dav_provider.do_delete(_create_delete_request(COLLECTION_PATH))
+    assert response.status == 423
+
+    # untagged If only matches Request-URI, not the locked member -> 423
+    response = await dav_provider.do_delete(
+        _create_delete_request(
+            COLLECTION_PATH,
+            if_header=f"(<opaquelocktoken:{lock_obj.token}>)",
+        )
+    )
+    assert response.status == 423
+
+    mock_do_delete.assert_not_awaited()
+    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+
+    # tagged If pointing to the locked member -> 204, member lock released
+    response = await dav_provider.do_delete(
+        _create_delete_request(
+            COLLECTION_PATH,
+            if_header=(f"<{MEMBER_PATH.raw}>(<opaquelocktoken:{lock_obj.token}>)"),
+        )
+    )
+
+    assert response.status == 204
+    mock_do_delete.assert_awaited_once()
+    assert await dav_provider.lock_keeper.get(lock_obj.token) is None
+
+
+@pytest.mark.asyncio
+async def test_do_delete_collection_expired_member_lock(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    lock_obj = await _new_provider_lock(dav_provider, MEMBER_PATH)
+    mocker.patch.object(lock_obj, "is_expired", return_value=True)
+    mock_do_delete = _mock_provider_do_delete(dav_provider)
+
+    response = await dav_provider.do_delete(_create_delete_request(COLLECTION_PATH))
+
+    assert response.status == 204
+    mock_do_delete.assert_awaited_once()
+    assert lock_obj.token not in dav_provider.lock_keeper._token2lock_obj
+
+
+@pytest.mark.asyncio
+async def test_do_delete_retains_ancestor_infinity_lock(
+    dav_provider: DAVProvider,
+) -> None:
+    lock_obj = await _new_provider_lock(
+        dav_provider, ANCESTOR_PATH, depth=DAVDepth.INFINITY
+    )
+    mock_do_delete = _mock_provider_do_delete(dav_provider)
+
+    request = _create_delete_request(
+        ANCESTOR_CHILD_PATH,
+        if_header=f"(<opaquelocktoken:{lock_obj.token}>)",
+    )
+    response = await dav_provider.do_delete(request)
+
+    assert response.status == 204
+    mock_do_delete.assert_awaited_once()
+    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+
+
+@pytest.mark.asyncio
+async def test_do_delete_ignores_ancestor_zero_lock(
+    dav_provider: DAVProvider,
+) -> None:
+    lock_obj = await _new_provider_lock(
+        dav_provider, ANCESTOR_PATH, depth=DAVDepth.ZERO
+    )
+    mock_do_delete = _mock_provider_do_delete(dav_provider)
+
+    response = await dav_provider.do_delete(_create_delete_request(ANCESTOR_CHILD_PATH))
+
+    assert response.status == 204
+    mock_do_delete.assert_awaited_once()
+    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
 
 
 # ---- RFC 4918 9.8 COPY ----

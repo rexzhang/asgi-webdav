@@ -222,7 +222,10 @@ class DAVProvider:
     #    precondition or postcondition code, such as 'lock-token-submitted' or
     #    'no-conflicting-lock'.
     async def _check_request_ifs_with_res_paths(
-        self, request_ifs: list[DAVRequestIf], res_paths: list[DAVPath]
+        self,
+        request_ifs: list[DAVRequestIf],
+        res_paths: list[DAVPath],
+        extra_lock_objs: Collection[DAVLockObj] = (),
     ) -> tuple[bool, bool]:
         """check DAVRequestIf list with res_paths.
         - return: locked, precondition_failed
@@ -237,6 +240,7 @@ class DAVProvider:
                     )
                 ]
             )
+        unchecked_tokens.update(lock_obj.token for lock_obj in extra_lock_objs)
 
         precondition_failed, locked = False, False
 
@@ -814,12 +818,21 @@ class DAVProvider:
         if self.read_only:
             return DAVResponse(403, content=_MESSAGE_PROVIDER_READ_ONLY)
 
-        if await self.lock_keeper.has_lock(request.src_path):
-            # MUST destroy locks rooted on the deleted resource
-            # - before the DELETE
+        locked, precondition_failed = await self._check_request_ifs_with_res_paths(
+            request_ifs=request.lock_ifs,
+            res_paths=[request.src_path],
+            extra_lock_objs=await self.lock_keeper.get_lock_objs_from_path_tree(
+                request.src_path
+            ),
+        )
+        if precondition_failed:
+            return DAVResponse(412)
+        if locked:
             return DAVResponse(423)
 
         http_status = await self._do_delete(request)
+        if http_status in {200, 202, 204}:
+            await self.lock_keeper.release_locks_rooted_under(request.src_path)
         return DAVResponse(http_status)
 
     async def _do_delete(self, request: DAVRequest) -> int:

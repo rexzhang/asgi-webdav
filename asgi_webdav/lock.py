@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from time import time
 from uuid import UUID, uuid4
 
@@ -212,34 +213,78 @@ class DAVLockKeeper:
         async with self._asyncio_lock:
             return self._get_lock_objs_from_path(path)
 
-    def _get_lock_objs_from_path(self, path: DAVPath) -> list[DAVLockObj]:
-        """get lock_objs from path
-        - path is locking by any lock
-        - path's parent path's lock is DAVDepth.INFINITY
-        """
+    def _get_active_lock_objs(
+        self,
+        classify: Callable[[DAVLockObj], tuple[bool, bool]],
+    ) -> list[DAVLockObj]:
         now = time()
-        lock_obj_expired = set()
-        lock_objs: list[DAVLockObj] = list()
+        lock_obj_expired: set[DAVLockObj] = set()
+        lock_objs: list[DAVLockObj] = []
 
-        for lock_path, lock_obj_set in self._path2lock_obj_set.items():
-            if not lock_path.is_parent_of_or_is_self(path):
-                continue
-
+        for lock_obj_set in list(self._path2lock_obj_set.values()):
             for lock_obj in list(lock_obj_set.data):
+                is_candidate, is_match = classify(lock_obj)
+                if not is_candidate:
+                    continue
+
                 if lock_obj.is_expired(now=now):
                     lock_obj_expired.add(lock_obj)
                     continue
 
-                if not lock_obj.is_locking_path(path):
-                    continue
-
-                lock_objs.append(lock_obj)
+                if is_match:
+                    lock_objs.append(lock_obj)
 
         for lock_obj in lock_obj_expired:
             if not self._release(lock_obj):
                 raise DAVCodingError  # pragma: no cover
 
         return lock_objs
+
+    def _get_lock_objs_from_path(self, path: DAVPath) -> list[DAVLockObj]:
+        """get lock_objs from path
+        - path is locking by any lock
+        - path's parent path's lock is DAVDepth.INFINITY
+        """
+
+        def classify(lock_obj: DAVLockObj) -> tuple[bool, bool]:
+            if not lock_obj.path.is_parent_of_or_is_self(path):
+                return False, False
+            return True, lock_obj.is_locking_path(path)
+
+        return self._get_active_lock_objs(classify)
+
+    async def get_lock_objs_from_path_tree(self, path: DAVPath) -> list[DAVLockObj]:
+        """Return active locks covering path or rooted at path/descendants.
+
+        Locks covering path include locks on path itself and depth-infinity
+        ancestor locks; ancestor depth-0 locks do not cover path. Results are
+        deduplicated by token and have no guaranteed order.
+        """
+
+        def classify(lock_obj: DAVLockObj) -> tuple[bool, bool]:
+            path_is_parent = path.is_parent_of_or_is_self(lock_obj.path)
+            if not (lock_obj.path.is_parent_of_or_is_self(path) or path_is_parent):
+                return False, False
+            return True, lock_obj.is_locking_path(path) or path_is_parent
+
+        async with self._asyncio_lock:
+            lock_objs_by_token = {
+                lock_obj.token: lock_obj
+                for lock_obj in self._get_active_lock_objs(classify)
+            }
+            return list(lock_objs_by_token.values())
+
+    async def release_locks_rooted_under(self, path: DAVPath) -> int:
+        """Release all locks whose lock-root is path or a descendant of path."""
+        async with self._asyncio_lock:
+            released = 0
+            for lock_obj in list(self._token2lock_obj.values()):
+                if path.is_parent_of_or_is_self(lock_obj.path) and self._release(
+                    lock_obj
+                ):
+                    released += 1
+
+            return released
 
     async def has_lock(self, path: DAVPath) -> bool:
         """res path is locking by any lock"""

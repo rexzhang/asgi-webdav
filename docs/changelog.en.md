@@ -12,6 +12,9 @@
     - feat(config): add compatibility.creationdate_precision setting
         - Control PROPFIND DAV:creationdate formatting with microsecond, millisecond, and second precision
         - Preserve default output; second truncates fractional seconds and uses Z for Windows 11 MiniRedir compatibility
+    - fix(provider): validate DELETE If lock tokens and release deleted locks
+        - Check covering and descendant lock tokens before deletion, returning 412/423 without partial deletes
+        - Release locks rooted at the deleted resource after successful DELETE while retaining ancestor locks
 - Performance:
     - perf(compression): stream gzip and offload bounded large-response compression
         - zlib streaming with aggregated ASGI body writes; per-loop worker pools controlled by compression.worker_count (default 2, range 0..64), with sync fallback when lifespan state is unavailable

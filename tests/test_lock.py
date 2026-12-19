@@ -11,8 +11,15 @@ from asgi_webdav.constants import (
     DAVLockTimeoutMaxValue,
     DAVPath,
 )
+from asgi_webdav.exceptions import DAVCodingError
 from asgi_webdav.lock import DAVLockKeeper
 from tests.kits.lock import LOCK_RES_PATH1, LOCK_RES_PATH2, RES_OWNER_1
+
+PARENT_PATH = DAVPath("/parent")
+TARGET_PATH = PARENT_PATH.add_child("target")
+CHILD_PATH = TARGET_PATH.add_child("child")
+SIBLING_PATH = PARENT_PATH.add_child("sibling")
+OTHER_PATH = DAVPath("/other")
 
 
 async def test_DAVLockKeeper_new_from_empty() -> None:
@@ -444,3 +451,137 @@ class TestLockSharedZero(TestLockExclusiveZero):
 
 class TestLockSharedInfinity(TestLockSharedZero):
     lock_depth: DAVDepth = DAVDepth.INFINITY
+
+
+async def _new_lock(
+    lock_keeper: DAVLockKeeper,
+    path: DAVPath,
+    *,
+    depth: DAVDepth = DAVDepth.ZERO,
+    scope: DAVLockScope = DAVLockScope.EXCLUSIVE,
+) -> DAVLockObj:
+    lock_obj = await lock_keeper.new(
+        owner=RES_OWNER_1,
+        path=path,
+        depth=depth,
+        scope=scope,
+        timeout=DAVLockTimeoutMaxValue,
+    )
+    assert lock_obj is not None
+    return lock_obj
+
+
+async def test_DAVLockKeeper_get_lock_objs_from_path_tree() -> None:
+    lock_keeper = DAVLockKeeper()
+
+    ancestor_infinity = await _new_lock(
+        lock_keeper,
+        PARENT_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.SHARED,
+    )
+    ancestor_zero = await _new_lock(
+        lock_keeper,
+        PARENT_PATH,
+        depth=DAVDepth.ZERO,
+        scope=DAVLockScope.SHARED,
+    )
+    target_zero = await _new_lock(
+        lock_keeper, TARGET_PATH, depth=DAVDepth.ZERO, scope=DAVLockScope.SHARED
+    )
+    target_infinity = await _new_lock(
+        lock_keeper,
+        TARGET_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.SHARED,
+    )
+    descendant_zero = await _new_lock(
+        lock_keeper,
+        CHILD_PATH,
+        depth=DAVDepth.ZERO,
+        scope=DAVLockScope.SHARED,
+    )
+    sibling_infinity = await _new_lock(
+        lock_keeper,
+        SIBLING_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.SHARED,
+    )
+
+    result = await lock_keeper.get_lock_objs_from_path_tree(TARGET_PATH)
+    result_tokens = [lock_obj.token for lock_obj in result]
+
+    assert set(result_tokens) == {
+        ancestor_infinity.token,
+        target_zero.token,
+        target_infinity.token,
+        descendant_zero.token,
+    }
+    assert len(result_tokens) == len(set(result_tokens))
+    assert ancestor_zero.token not in result_tokens
+    assert sibling_infinity.token not in result_tokens
+    assert await lock_keeper.get_lock_objs_from_path_tree(OTHER_PATH) == []
+
+
+async def test_DAVLockKeeper_get_lock_objs_from_path_tree_cleans_expired(
+    mocker: MockerFixture,
+) -> None:
+    lock_keeper = DAVLockKeeper()
+    expired = await _new_lock(lock_keeper, CHILD_PATH)
+    mocker.patch.object(expired, "is_expired", return_value=True)
+
+    assert await lock_keeper.get_lock_objs_from_path_tree(PARENT_PATH) == []
+    assert expired.token not in lock_keeper._token2lock_obj
+    assert CHILD_PATH not in lock_keeper._path2lock_obj_set
+
+
+async def test_DAVLockKeeper_get_lock_objs_from_path_tree_release_failed(
+    mocker: MockerFixture,
+) -> None:
+    lock_keeper = DAVLockKeeper()
+    lock_obj = await _new_lock(lock_keeper, TARGET_PATH)
+    mocker.patch.object(lock_obj, "is_expired", return_value=True)
+    mocker.patch.object(lock_keeper, "_release", return_value=False)
+
+    with pytest.raises(DAVCodingError):
+        await lock_keeper.get_lock_objs_from_path_tree(PARENT_PATH)
+
+
+async def test_DAVLockKeeper_release_locks_rooted_under() -> None:
+    lock_keeper = DAVLockKeeper()
+
+    ancestor = await _new_lock(
+        lock_keeper,
+        PARENT_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.SHARED,
+    )
+    target = await _new_lock(
+        lock_keeper, TARGET_PATH, depth=DAVDepth.ZERO, scope=DAVLockScope.SHARED
+    )
+    child = await _new_lock(
+        lock_keeper, CHILD_PATH, depth=DAVDepth.ZERO, scope=DAVLockScope.SHARED
+    )
+    sibling = await _new_lock(
+        lock_keeper,
+        SIBLING_PATH,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.SHARED,
+    )
+
+    released = await lock_keeper.release_locks_rooted_under(TARGET_PATH)
+
+    assert released == 2
+    assert target.token not in lock_keeper._token2lock_obj
+    assert child.token not in lock_keeper._token2lock_obj
+    assert TARGET_PATH not in lock_keeper._path2lock_obj_set
+    assert CHILD_PATH not in lock_keeper._path2lock_obj_set
+    assert ancestor.token in lock_keeper._token2lock_obj
+    assert sibling.token in lock_keeper._token2lock_obj
+    assert ancestor in lock_keeper._path2lock_obj_set[PARENT_PATH]
+    assert sibling in lock_keeper._path2lock_obj_set[SIBLING_PATH]
+    assert await lock_keeper.release_locks_rooted_under(TARGET_PATH) == 0
+    assert ancestor.token in lock_keeper._token2lock_obj
+    assert sibling.token in lock_keeper._token2lock_obj
+    assert ancestor in lock_keeper._path2lock_obj_set[PARENT_PATH]
+    assert sibling in lock_keeper._path2lock_obj_set[SIBLING_PATH]
