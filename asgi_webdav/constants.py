@@ -696,29 +696,6 @@ DEFAULT_COMPRESSION_WORKER_COUNT = 2
 COMPRESSION_WORKER_COUNT_MAX = 64
 
 
-def validate_compression_worker_count(
-    value: int | None, *, field_name: str = "compression.worker_count"
-) -> None:
-    if value is None:
-        return
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int)
-        or not 0 <= value <= COMPRESSION_WORKER_COUNT_MAX
-    ):
-        raise ValueError(
-            f"{field_name} must be an integer between 0 and "
-            f"{COMPRESSION_WORKER_COUNT_MAX}"
-        )
-
-
-def validate_compression_content_minimum_length(
-    value: int, *, field_name: str = "compression.content_minimum_length"
-) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{field_name} must be a non-negative integer")
-
-
 # Response|Compression ---
 DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH = 1024  # bytes
 DEFAULT_COMPRESSION_CONTENT_TYPE_RULE = r"^application/(?:xml|json)$|^text/"

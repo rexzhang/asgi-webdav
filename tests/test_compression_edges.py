@@ -24,13 +24,13 @@ from asgi_webdav.response import (
     DAVResponse,
     DAVSenderGzip,
 )
-from asgi_webdav.response.codecs import _iter_compression_batches
 from asgi_webdav.response.common import (
     merge_vary_header,
     remove_header,
     response_start_headers,
     set_header,
 )
+from asgi_webdav.response.compression import _iter_compression_batches
 
 from .kits.asgi import ASGIFakeSend
 from .kits.compression import make_request, response_with_body

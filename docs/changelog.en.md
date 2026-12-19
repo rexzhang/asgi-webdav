@@ -54,7 +54,9 @@
         - All private values (ssh targets, registry, image identity) move to deploy.toml (not committed); cp deploy.toml.example deploy.toml and fill real values once before deploying
         - the base-image pull degrades to a tolerated refresh — build proceeds from the local docker cache when Docker Hub is unreachable, and aborts only when no cached base image exists
     - refactor(response): split the response module into a managed package
-        - response/common.py centralizes header helpers and shared response types; dedicated model, negotiation, codecs, compression, senders, and hide modules replace the monolith
+        - response/common.py centralizes header helpers and shared response types; dedicated response, compression, senders, and hide modules replace the monolith
+    - refactor(response): consolidate compression and sender modules
+        - merge codecs and negotiation into compression.py, move response compression decisions there, rename model.py to response.py, and move compression config validators from constants.py into config.py
 
 ## 2.3.0 - 20261104
 

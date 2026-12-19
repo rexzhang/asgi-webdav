@@ -30,7 +30,7 @@ from asgi_webdav.response import (
     DAVSenderRaw,
     DAVSenderZstd,
 )
-from asgi_webdav.response.codecs import compression_level_for
+from asgi_webdav.response.compression import compression_level_for
 
 from .kits.asgi import ASGIFakeSend
 from .kits.common import get_bytes, get_generate_random_bytes

@@ -23,16 +23,7 @@ from asgi_webdav.constants import (
 )
 from asgi_webdav.request import DAVRequest
 
-from .codecs import (
-    _CompressionOutputBuffer,
-    _CompressionSession,
-    _iter_compression_batches,
-    _ZlibCompressorAdapter,
-    _ZstdCompressorAdapter,
-    compression_level_for,
-)
 from .common import (
-    CompressorLike,
     remove_header,
     response_start_headers,
     set_header,
@@ -41,8 +32,15 @@ from .compression import (
     CompressionPoolClosed,
     CompressionPoolUnavailable,
     CompressionService,
+    CompressorLike,
+    _CompressionOutputBuffer,
+    _CompressionSession,
+    _iter_compression_batches,
+    _ZlibCompressorAdapter,
+    _ZstdCompressorAdapter,
+    compression_level_for,
 )
-from .model import DAVResponse
+from .response import DAVResponse
 
 logger = getLogger(__name__)
 

@@ -17,7 +17,7 @@ from asgi_webdav.response import (
     get_dav_sender,
     get_response_body_generator,
 )
-from asgi_webdav.response.negotiation import can_be_compressed
+from asgi_webdav.response.compression import can_be_compressed
 
 from .kits.common import (
     get_all_data_from_response_body_generator,

@@ -86,6 +86,13 @@ async def test_negotiation_prefers_quality_and_ties() -> None:
     response = response_with_body()
     await response.process(
         Config(),
+        make_request(headers=[(b"accept-encoding", b"gzip;q=0.9, deflate;q=0.9")]),
+    )
+    assert response.matched_sender_name is DAVSenderName.GZIP
+
+    response = response_with_body()
+    await response.process(
+        Config(),
         make_request(headers=[(b"accept-encoding", b"identity;q=0.9, gzip;q=0.5")]),
     )
     assert response.matched_sender_name is DAVSenderName.RAW

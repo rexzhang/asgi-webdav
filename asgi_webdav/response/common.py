@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Protocol
-
 from asgi_webdav.constants import (
     RESPONSE_DATA_BLOCK_SIZE,
     DAVResponseBodyGenerator,
-    DAVResponseContentEncoding,
 )
 
 
@@ -110,15 +106,3 @@ async def get_response_body_generator(
             start += block_size
 
         yield body, more_body
-
-
-@dataclass(frozen=True, slots=True)
-class EncodingDecision:
-    encoding: DAVResponseContentEncoding | None
-    identity_acceptable: bool
-
-
-class CompressorLike(Protocol):
-    def compress(self, data: bytes | memoryview) -> bytes: ...  # pragma: no cover
-
-    def flush(self) -> bytes: ...  # pragma: no cover

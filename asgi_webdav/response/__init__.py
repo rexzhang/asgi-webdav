@@ -9,7 +9,7 @@ from .compression import (
     CompressionService,
 )
 from .hide import DAVHideFileInDir
-from .model import DAVResponse, DAVResponseMethodNotAllowed
+from .response import DAVResponse, DAVResponseMethodNotAllowed
 from .senders import (
     DAVSenderAbc,
     DAVSenderCompressionAbc,

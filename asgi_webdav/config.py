@@ -12,6 +12,7 @@ from dataclass_wizard import EnvWizard, JSONWizard
 
 from asgi_webdav.cache import DAVCacheType
 from asgi_webdav.constants import (
+    COMPRESSION_WORKER_COUNT_MAX,
     DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
     DEFAULT_COMPRESSION_WORKER_COUNT,
     DEFAULT_FILENAME_CONTENT_TYPE_MAPPING,
@@ -25,8 +26,6 @@ from asgi_webdav.constants import (
     AppEntryParameters,
     DAVCompressLevel,
     LoggingLevel,
-    validate_compression_content_minimum_length,
-    validate_compression_worker_count,
 )
 
 logger = getLogger(__name__)
@@ -116,6 +115,29 @@ class GuessTypeExtension:
 class TextFileCharsetDetect:
     enable: bool = False
     default: str = "utf-8"
+
+
+def validate_compression_worker_count(
+    value: int | None, *, field_name: str = "compression.worker_count"
+) -> None:
+    if value is None:
+        return
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 0 <= value <= COMPRESSION_WORKER_COUNT_MAX
+    ):
+        raise ValueError(
+            f"{field_name} must be an integer between 0 and "
+            f"{COMPRESSION_WORKER_COUNT_MAX}"
+        )
+
+
+def validate_compression_content_minimum_length(
+    value: int, *, field_name: str = "compression.content_minimum_length"
+) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{field_name} must be a non-negative integer")
 
 
 @dataclass

@@ -19,13 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from asgi_webdav.config import (
+    validate_compression_content_minimum_length,
+)
+from asgi_webdav.config import (
+    validate_compression_worker_count as _validate_compression_worker_count,
+)
 from asgi_webdav.constants import (
     DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
     DAVCompressLevel,
-    validate_compression_content_minimum_length,
-)
-from asgi_webdav.constants import (
-    validate_compression_worker_count as _validate_compression_worker_count,
 )
 
 BASIC_USERNAME = "username"
