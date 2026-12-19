@@ -1,83 +1,21 @@
-进行中:
-    ✔ 优化性能测试对磁盘空间的需求 @done(26-12-16 22:22)
-        - 压缩日志文件
-    ☐ 支持 noGIL
-        - 路线图(plan): docker 镜像切 3.15t, 实验线 -ft tag 先行, 六闸门验证后转正
-        - 触发条件(全部满足才进阶段 1)
-            ☐ uvloop issue #720 (FT 下 call_soon_threadsafe) 关闭或修复
-            ☐ astral python-build-standalone 提供 3.15.x(x>=1) musl freethreaded 构建
-            ☐ bonsai: PyPI 发布 cp3xxxt musllinux wheel 或上游官方声明支持 free-threaded
-                - 已经升级到 1.6.0, 官方已经提供 cp3xxxt musllinux wheel
-        - spike 结论(26-10-17, output/docker-spike/)
-            ✔ PBS install_only 自带 python/python3 symlink, entrypoint 零改动
-            ✔ uvloop/httptools/cffi/cryptography 有 cp315t musllinux wheel, bonsai/gssapi/krb5 源码编译通过
-            ✔ 需补丁 _sysconfigdata_*.py: musl-clang=>gcc, 去除 --rtlib=compiler-rt
-            ✔ bonsai 无 FT 声明, import 时会把 GIL 重新打开 => 镜像必须设 PYTHON_GIL=0
-            ✔ arm64 容器 pytest 344 全过
-            ✔ amd64 构建 FT ok + 全依赖 imports ok(Rosetta)
-            ✔ arm64 FT 容器服务启动 + HTTP 冒烟: OPTIONS/PUT/GET/MKCOL/COPY 全过, 日志零错误
-            ✔ PROPFIND 空根 404 与 FT 无关(本地 GIL venv 同行为, PUT 后一致 207), 关闭
-    ☐ 匿名自动匹配与凭据认证互相抵消, Finder 无法以登录用户身份挂载 (需设计调整)
-        - 真机实锤(26-10-17): anonymous.allow_missing_auth_header=True(config.py:60)时无 Authorization 头直接按匿名放行且不回 401 挑战(auth.py:581); WebDAVFS 这类只在收到挑战后才发凭据的客户端永远停在匿名身份
-        - 表现: Finder 用 username 挂载后目录列表按匿名权限过滤, 权限外的挂载点(/fs, /memory)不可见; 写操作也按匿名权限判定
-        - 修复方向(设计决策)
-            - 存在 account_mapping 用户时不自动匹配匿名(强制 401 挑战)
-            - 或引入独立开关让"匿名放行"与"可认证提升"共存
-            - 注意 Basic 客户端可主动带凭据不受影响, 仅挑战式(Digest/WebDAVFS)客户端受阻
-        - 临时绕过: 匿名用户加权限(可见性) / allow_missing_auth_header=false(强制登录)
+working:
+    ☐ display server info in page `/_/admin` or `/_/` @high
+    ☐ docker 发布优化
+        ☐ 支持 docker health check @high, 参考 watchtowe
+        ☐ Fail2ban(docker) @critical
     ☐ 配置文件现代化
         - 保存对 JSON 格式的支持
         - TOML 作为配置文件的第一格式
-        ✔ pydantic => dataclass @done
-        ✔ 使用 dataclass_wizard v1 接口 @done(26-10-10)
-        ✔ 添加 TOML 支持 @done
-        ✔ docker 环境支持自动尝试多种配置文件后缀 @done(25-10-31)
-            ✔ 默认配置文件改为 webdav.toml @done(25-10-31)
-        ✔ 自动尝试多种配置文件后缀这个行为通过命令行打开 @done(25-12-20)
         ☐ 梳理 Config 对象的使用(目的:清理代码) @wip
             ☐ 清理无效配置项 logging.access_log: 从未被消费, uvicorn 的 access_log 另行硬编码 (asgi_webdav/config.py:161, asgi_webdav/server.py:213)
         ☐ 通过配置文件实现 dev 模式的切换
-        ✔ 通过配置文件实现 litmus 模式的切换 @done(26-10-09)
         ☐ 更新文档 @wip
         ☐ 使用 TOML 方便添加注释的特性, 增加各种使用场景配置范例 @long-term
         ☐ 以 TOML 下的可读性为标准,适当调整配置文件结构 @long-term
-    ☐ HTTP 范围支持
-        ✔ 断点续传支持开始和结尾,而不是只支持开始 @done(25-12-28)
-            - https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Range_requests
-            - https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Guides/Range_requests
-        ✔ file_system._dav_response_body_generator() 更好的支持异步, block_size @done(25-12-26)
-        ✔ 请求头 Range 的完整解析 @done(25-12-26)
-            - https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Range
-        ✔ 请求头 If-Range 支持(断点续传需要) @done(25-12-27)
-            - https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Headers/If-Range
-        ✔ 响应头 Accept-Ranges 梳理 @done(25-12-27)
-            - https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Accept-Ranges
-            ✔ 重构到一处生成 @done(25-12-27)
-            ✔ GET @done(25-12-27)
-            ✔ HEAD @done(25-12-27)
-        ✔ 响应头 Content-Range 梳理 @done(25-12-27)
-            - https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Range
-        ✔ 状态码支持 @done(25-12-27)
-            ✔ 206 Partial Content @done(25-12-27)
-            ✔ 416 Range Not Satisfiable @done(25-12-27)
-        ☐ 支持 multi-range (asgi_webdav/provider/common.py:41)
-        ☐ Range 头解析失败时静默返回空列表, 应返回 4xx; 相关测试断言需同步翻转 (asgi_webdav/request.py:82-141 共7处, tests/test_request_range.py)
-        ☐ 越界 range 静默回退 200 全文件, 应返回 416 (asgi_webdav/provider/common.py:57,69,81)
-        ☐ If-Range 不匹配时固定返回 416, "改回 200 全文件"行为应可配置 (asgi_webdav/provider/file_system.py:411, asgi_webdav/provider/memory.py:526)
-        ☐ 坏 range 回退 200 时补充日志 (asgi_webdav/provider/file_system.py:398, asgi_webdav/provider/memory.py:513)
-        ☐ If-Range 头非 etag 值(日期形态)缺少格式/GMT 校验 (asgi_webdav/request.py:60)
-    ✔ DAVPath 测试覆盖 @done(25-12-29)
     ☐ 重构Lock 实现
         - DAVLockKeeper 后续整体重构锁机制（目标：性能与 FT/free-threading）
-        ✔ 消除 mypy 告警 @done(26-01-07)
-        ✔ 状态码 423 Locked 支持 @done(26-01-06)
-            - https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/423
-        ✔ 完善 litmus 测试 @done(26-01-06)
-            - LOCK on unmapped url returned 200 not 201 (RFC4918:S7.3)
-        ✔ 创建锁时, 支持 Depth.INFINITY 检查 @done(26-01-14)
-        ✔ 性能优化检查 @done(26-01-17)
         ☐ 支持 multi-token
-            - create_propfind_response() 仅报告第一把锁 (asgi_webdav/provider/common.py:449)
+            - create_propfind_response() 仅报告第一把锁 (asgi_webdav/provider/common.py:458-465)
         ☐ If 头条件求值增加严格模式开关 request_ifs_strict (RFC 4918 §10.4.6, asgi_webdav/provider/common.py:271)
         ☐ do_lock 仅支持简单 If 头 TOKEN 条件, 其余抛 NotImplementedError (asgi_webdav/provider/common.py:1153)
         ☐ LOCK 的 parent 不存在时应返回 409 (RFC 4918 §9.10.4, asgi_webdav/provider/common.py:1147)
@@ -85,46 +23,41 @@
         ☐ DAVLockTimeoutMaxValue 常量改为可配置 (asgi_webdav/constants.py:448)
         ☐ lock_ifs 实际不会出现多个 DAVRequestIf, 考虑精简代码提升性能 (asgi_webdav/request.py:493)
         ☐ If 头中解析失败的片段被静默丢弃 (asgi_webdav/request.py:233)
-    ☐ 梳理 propfind/proppatch 等 XML 解析和生成代码 @low
+    ☐ 梳理 PROPFIND 等 XML 解析和生成代码 @low
+        ☐ D1 PROPFIND 目录枚举批量化 + allprop dead properties
+            - 单跳 worker 完成 stat(base)+scandir+批量 DirEntry.stat+sidecar 名字集合判定, 替换 5+N 跳(26-10-31 已定位病灶: fs provider PROPFIND 每条目一次 sidecar exists() 线程池往返 ~60ms/1000 条目); DirEntry.stat 同步调用移出事件循环
+            - 与 allprop 返回 dead properties(RFC 4918 §9.1)同层实施: memory provider 补齐, ignore_property_extra 默认值不变; 模式复刻 _put_write_atomic(asgi_webdav/provider/file_system.py:175)
+            - 预估 propfind-1-1000 约 2~3x(59µs/条 → 15~20µs/条)、propfind-1-100 约 1.8~2.5x、propfind-0 约 1.1~1.3x
         ☐ 将 DAVPropertyBasicData.get_get_head_response_headers() 迁移到 DAVResponse
         ☐ fileball连接会导致500错误
             - 应该是 xml 解析依赖更新导致的问题
             - 考虑设计一个中间件,方便在docker中可选的拦截请求和响应,以便故障分析
-            ✔ 临时方案 @done(25-12-27)
-                - PROPFIND body 中非 str 的 ns_key 直接丢弃 (asgi_webdav/request.py:615), 正式修复参考 proppatch 的处理
         ☐ PROPFIND body 缺 DAV::prop 时仅返回裸 400, 无诊断信息 (asgi_webdav/request.py:609, asgi_webdav/web_dav.py:286)
-        ✔ propfind 响应命名空间: xmlns 在根 multistatus 单次声明(D: 固定绑定 DAV:, 额外 ns 沿用 ns1.. 编号, litmus 实证兼容), 逐条目累积 xmlns 已移除; 实现于 propfind 响应渲染器重写 (asgi_webdav/property/propfind_response.py, micro 15.25ms => 1.39ms) @done(26-10-31)
-        ✔ proppatch 响应命名空间被丢弃, 统一以 D: 前缀返回 @done(26-12-19 18:32)
-        ☐ proppatch 属性删除失败时 memory provider 仍返回 207, 是否应 409 (asgi_webdav/provider/memory.py:480)
-        ☐ proppatch value 的 str() 强转可能不必要 (asgi_webdav/request.py:665)
         ☐ PROPFIND propname 未实现"仅返回属性名" (RFC 4918 §9.1); 标志位 propfind_only_fetch_property_name 设置后从未被读取 (asgi_webdav/request.py:479,600)
-        ☐ named 模式请求 DAV: live property(如 lockdiscovery)被路由进 extra 误报 404 (asgi_webdav/request.py _parser_body_propfind); 修复后 propfind 渲染器的 lockdiscovery 可改为按需发射
-        ✔ 属性名 "encoding" 非标准 => 按 RFC 移除输出与 DAV_PROPERTY_BASIC_KEYS 条目(asgi_webdav/property/common.py as_dict); content_encoding 字段与 GET 响应头路径保留 @done(26-10-31)
+        ☐ named 模式请求 DAV: live property(如 lockdiscovery)被路由进 extra 误报 404 (asgi_webdav/property/request_parser.py parse_propfind_body); 修复后 propfind 渲染器的 lockdiscovery 可改为按需发射
+        ☐ 锁定文件 Depth 1 PROPFIND 响应中该文件 href 出现两次 (https://github.com/rexzhang/asgi-webdav/issues/106)
+            - 现有每资源仅输出一条 D:response (asgi_webdav/provider/common.py:457, asgi_webdav/property/propfind_response.py:132-135); 第二次来自 D:lockdiscovery/D:activelock/D:lockroot/D:href (asgi_webdav/property/propfind_response.py:79), 另有 D:locktoken/D:href (:77)
+            - 先确认客户端是否误把 lockdiscovery 内的 href 当作资源列表; RFC 4918 §14.13 要求 activelock 包含 lockroot, 直接删除会破坏合规性
+            - 待定: 是否仅对目标客户端提供兼容开关或调整 lockdiscovery 的路径表示
         ☐ 多 provider 场景 PROPFIND Depth: infinity 只下钻一层 (asgi_webdav/web_dav.py:334)
+        ☐ allprop 应包含 dead properties (§9.1; provider 层跳过 sidecar 加载所致; 与 fs PROPFIND 枚举批量化同任务实施, 单独修是性能回退)
+        ☐ PROPFIND 递归深度上限硬编码 99, 改为可配置 (asgi_webdav/provider/file_system.py:270)
+        ☐ WebHDFS PROPFIND Depth: infinity 直接抛 NotImplementedError 变成 500, 应返回 501 (asgi_webdav/provider/webhdfs.py:84)
+    ☐ 梳理 PROPPATCH 等 XML 解析和生成代码 @low
+        ☐ proppatch 属性删除失败时 memory provider 仍返回 207, 是否应 409 (asgi_webdav/provider/memory.py:480)
+        ☐ proppatch value 的 str() 强转可能不必要 (asgi_webdav/property/request_parser.py:137)
+        ☐ PROPPATCH 未支持, 落到基类直接抛 NotImplementedError (asgi_webdav/provider/common.py:597)
+next:
+    ☐ HTTP 范围支持
+        ☐ 支持 multi-range (asgi_webdav/provider/common.py:41)
+        ☐ Range 头解析失败时静默返回空列表, 应返回 4xx; 相关测试断言需同步翻转 (asgi_webdav/request.py:82-141 共7处, tests/test_request_range.py)
+        ☐ 越界 range 静默回退 200 全文件, 应返回 416 (asgi_webdav/provider/common.py:57,69,81)
+        ☐ If-Range 不匹配时固定返回 416, "改回 200 全文件"行为应可配置 (asgi_webdav/provider/file_system.py:411, asgi_webdav/provider/memory.py:526)
+        ☐ 坏 range 回退 200 时补充日志 (asgi_webdav/provider/file_system.py:398, asgi_webdav/provider/memory.py:513)
+        ☐ If-Range 头非 etag 值(日期形态)缺少格式/GMT 校验 (asgi_webdav/request.py:60)
     ☐ 重构部分 DAVRequest
-        ✔ 将部分代码执行后移,提高性能 @done(26-01-07)
         ☐ 更好的支持静态类型检查
         ☐ 清理从未被读取的 query_string 字段 (asgi_webdav/request.py:549)
-    ☐ 浏览器后台(内部)界面 @low
-        ☐ info界面
-            ☐ /_/admin/INDEX
-            ☐ /_/admin/config
-        ☐ 当前配置信息,JSON格式
-            ☐ 有无配置文件
-            ☐ 环境变量
-            ☐ 最终配置
-            ☐ 自动隐藏密码信息
-        ☐ 协程信息
-            - 目标为方便及时查看方便性能优化
-            ☐ 主要是读大文件的问题
-        ☐ 协助生成密码字段工具
-            - /_/admin/gpw
-
-性能优化任务:
-    ☐ D1 PROPFIND 目录枚举批量化 + allprop dead properties
-        - 单跳 worker 完成 stat(base)+scandir+批量 DirEntry.stat+sidecar 名字集合判定, 替换 5+N 跳(26-10-31 已定位病灶: fs provider PROPFIND 每条目一次 sidecar exists() 线程池往返 ~60ms/1000 条目); DirEntry.stat 同步调用移出事件循环
-        - 与 allprop 返回 dead properties(RFC 4918 §9.1)同层实施: memory provider 补齐, ignore_property_extra 默认值不变; 模式复刻 _put_write_atomic(asgi_webdav/provider/file_system.py:175)
-        - 预估 propfind-1-1000 约 2~3x(59µs/条 → 15~20µs/条)、propfind-1-100 约 1.8~2.5x、propfind-0 约 1.1~1.3x
     ☐ D2 GET/HEAD 单跳合并(仿 PUT 修复)
         - 冗余探测删除已实施(26-11-04): GET 删 exists 预检与 sidecar 探测(响应不含 extra properties)与阻塞 Path.is_dir(同一 stat 的 S_ISDIR 替代), HEAD 单次 stat 直答; get-4k 1.19~1.28x / head-4k 1.47~1.74x(6 腿 host 实测, output/perf/run-20261104-004726)
         - open+首块读+条件 close 融合单跳已实施(26-11-04): ≤单块文件 GET 4→2 跳, 短读即 EOF 由 worker 关闭 fp(不穿越生成器), 取消由 executor 任务 reaper + shield close 双保险(get-4k 中间态 1.26~1.53x, output/perf/run-fused-open)
@@ -134,25 +67,30 @@
         - PUT probe 化 + 缓冲剥离已实施(26-11-04): precheck+建临时+首块 1 跳、末块 close+replace 融合, 单事件 body 2 跳(ASGI 分帧必有空终止事件), 旧流式 ~7 跳; host put-4k 较旧流式 1.45~1.68x、较缓冲态 -18~-40%(+1 finish 跳的代价, 用户决策剥离); put_buffer_max_size 配置键移除(解析器忽略旧键); 大文件每 PUT 省 3 跳(2+n vs 5+n)
         - 可选后续: 每跳批读(大文件 hop 优化)、stat 融合(无 range GET 进一步压缩)、close 融合末读; PUT/GET buffer 下移生成器层
         - COPY/DELETE/MOVE 预检合并(消除 rmtree/copy2 事件循环阻塞, 现有 bench 矩阵无此 workload)留作后续独立小改动
-    ✔ D3 FT 腿回退复核(测量可信度) @done(26-12-18 15:51)
-        - 信号: v2.2.1 报告 FT 三腿(py315t/py315tjit/nojit)GET/HEAD -23%~-52% 而同场 GIL 腿 flat、代码零改动; FT 解释器固定 tarball 带缓存构建已排除漂移; 另 lima propfind 跨日波动 ±20%
-        - 动作: 复跑 vm bench(~1-2h 无人值守), 用 FT/GIL 腿比值(非绝对值)与 v2.2.0 基线判定是否复现; 不复现按先例归档机器状态噪声, 复现开调查(VM venv uvloop/httptools 版本、VM 负载); 可随 D1/D2 验证同场执行
-        - 复核(26-12-18): 全矩阵与同 VM 旧代码 A/B 均未复现 FT 并发退化; 旧基线 FT 数值归档为采集环境异常
-    ☐ OPTIONS 管线短路已评估, 搁置(26-11-05)
-        - 方案: 权限检查保留(OPTIONS 响应即暴露路径已映射, 401/403 是存在性屏蔽), 跳过 update_distribute_info/parser_body/分发链尾 + provider 预建响应头模板; 预估省 1.5~4µs(app 侧约 26µs), host c16 +2~5%、lima c16 +5~15%
-        - 判定: 低于 compare ±10% improved 判定带(先例 get/put 专项 1.19~1.75x), OPTIONS 为挂载级低频方法且 perf workload 角色是管线开销探针/回归观察面, 收益不抵全流程成本; 有效杠杆为共享开销削减(认证缓存去锁, 随重构 auth.py 实施)
     ☐ 优化 GET 对超大文件读取性能的问题(通过Finder/IINA)
-    ☐ rewrite MemoryProvider with mmap or other
-    ✔ fs PUT temp+rename 在 macOS 的性能回退调查与修复 @done(26-11-03 03:30)
-        - 归因(定量): f806bf6 引入的 uuid 临时文件+os.replace, APFS 内核元数据开销 +104µs/PUT(新 inode +61/rename +43/uuid +10), lima/ext4 无此成本故 flat; 238c257 仅加断连清理, 非回退来源(report.py 与本文件原记 238c257 有误已更正)
-        - 修复: 小 body(≤ put_buffer_max_size, 默认 1MiB)内存缓冲接收 + 单次 aiofiles.os.wrap 完成 stat 判定+O_EXCL 建临时+写+replace, executor 往返 ~7→1; 大 body/配置 0 走流式(语义不变)
-        - 复核: 次级下降 1738→1643 未复现为代码效应(同 HEAD 两跑差 1.2%), 归档为机器状态噪声
-
     ☐ 响应压缩参数调优（后续 plan）
         - 第一、二层完成且基线可复现后另立方案；按编码、内容类型和响应大小比较级别、最小压缩阈值及低收益内容绕过策略
         - 以 CPU/请求、压缩率、吞吐、首数据时间和 p99 共同决定默认值；普通 CPython 与 free-threaded 分别验证
-
-长期性任务:
+    ☐ 发布 v2.5.0 之前移除 property 旧导入路径兼容 re-export
+        - 待删除的 asgi_webdav.constants 兼容名: DAV_PROPERTY_BASIC_KEYS, DAVPropertyIdentity, DAVPropertyPatchEntry
+        - 待删除的 asgi_webdav.helpers 兼容名: get_dict_from_xml, get_xml_from_dict
+        - 待删除的 asgi_webdav.property.common 兼容名: DAVProperty, DAVPropertyBasicData
+        - 删除前确认仓库无旧路径引用, 并同步移除兼容性测试
+    ☐ 重构 auth.py
+        - https://github.com/rexzhang/asgi-webdav/issues/100
+        - 性能优化点(随重构实施): 认证缓存去锁 —— DAVCacheMemory/DAVCacheExpiring 的 get/set/purge 去掉 asyncio.Lock(临界区内无 await、事件循环单线程天然串行、GIL 下 dict 操作原子), 所有认证请求每请求省 1~2µs
+    ☐ DAVProvider._do_get_etag() 梳理
+    ☐ 基于配置,检查依赖安装情况,以便在启动时告警
+    ☐ RFC 4918 合规性梳理
+        ☐ collection href 尾斜杠 (§8.3 SHOULD; 波及所有客户端交互标识符, 需独立任务做客户端兼容验证)
+    ☐ 裸 raise 语句: 不在 except 块内, 触发时抛 RuntimeError 而非有意义的错误
+        - asgi_webdav/request.py:718 change_from_get_to_propfind_d1_for_dir_browser() 遇非 GET 请求
+        - asgi_webdav/helpers.py:67 guess_type() 参数非 str/Path
+        - asgi_webdav/provider/memory.py:389,398 _get_res_etag 系列; If 头引用不存在的资源即可触发
+    ☐ CORS 中间件缺 Origin 头时抛 ValueError 变成 500, 应返回 400 (asgi_webdav/middleware/cors.py:269)
+    ☐ do_get 遇非 200/206/416 状态码时返回无内容裸响应 (asgi_webdav/web_dav.py:355, 作者自标 bug)
+    ☐ do_head 将非 200 状态一律折叠为 404 (asgi_webdav/provider/common.py:771)
+long-term:
     更好的类型标注
         - 主要解决类型推断问题, 提高对静态类型检查工具的支持
         - 在维护代码时顺便解决相关代码出现的类型推断错误
@@ -164,48 +102,17 @@
     ☐ file_system provider 同步文件操作迁移到 aiofiles
         - shutil.rmtree/copytree/copystat/copy2、Path.touch 等阻塞事件循环 (asgi_webdav/provider/file_system.py:80,441,487,488,503,530,535,600)
         - 顺带梳理: COPY 的 Depth: 1/infinity 未区分, 均为完整递归 copytree (asgi_webdav/provider/file_system.py:535)
-    ☐ 每年(10月)定期更新上游依赖
-        - python
-            ✔ python (py3.15: mypy CI / standalone 发版 / 主开发环境) @done(26-10-10)
-            ☐ 性能检测工具
-        - docker
-            - 约束: 升级时所需要的 wheel 均已经有新版本(比如 bonsai/gssapi 等), 不得让 pip 解析到无 wheel 旧版落入源码编译
-            ✔ 基础镜像升级 3.15-alpine @done(26-10-17) (Dockerfile:1, fabfile.py:138)
-        ✔ aiofiles 25.1.x @done(26-10-10)
-        ✔ xmltodict v1.0.x @done(25-12-09)
-        ✔ dataclass-wizard 1.0.x @done(26-07-06)
-
-待实现:
-    ☐ 发布 v2.5.0 之前移除 property 旧导入路径兼容 re-export
-        - 待删除的 asgi_webdav.constants 兼容名: DAV_PROPERTY_BASIC_KEYS, DAVPropertyIdentity, DAVPropertyPatchEntry
-        - 待删除的 asgi_webdav.helpers 兼容名: get_dict_from_xml, get_xml_from_dict
-        - 待删除的 asgi_webdav.property.common 兼容名: DAVProperty, DAVPropertyBasicData
-        - 删除前确认仓库无旧路径引用, 并同步移除兼容性测试
-    ☐ 重构 auth.py
-        - https://github.com/rexzhang/asgi-webdav/issues/100
-        - 性能优化点(随重构实施): 认证缓存去锁 —— DAVCacheMemory/DAVCacheExpiring 的 get/set/purge 去掉 asyncio.Lock(临界区内无 await、事件循环单线程天然串行、GIL 下 dict 操作原子), 所有认证请求每请求省 1~2µs
-    ☐ DAVProvider._do_get_etag() 梳理
-    ☐ 基于配置,检查依赖安装情况,以便在启动时告警
+    ☐ 支持 noGIL
+        - 路线图(plan): docker 镜像切 3.15t, 实验线 -ft tag 先行, 六闸门验证后转正
+        - 触发条件(全部满足才进阶段 1)
+            ☐ uvloop issue #720 (FT 下 call_soon_threadsafe) 关闭或修复
+            ☐ astral python-build-standalone 提供 3.15.x(x>=1) musl freethreaded 构建
+            ☐ bonsai: PyPI 发布 cp3xxxt musllinux wheel 或上游官方声明支持 free-threaded
+                - 已经升级到 1.6.0, 官方已经提供 cp3xxxt musllinux wheel
+backlog:
     ☐ WebHDFS provider 完善
         ☐ COPY 未实现, 直接抛 NotImplementedError (asgi_webdav/provider/webhdfs.py:413, Overwrite 头语义一并处理)
-        ☐ PROPPATCH 未支持, 落到基类直接抛 NotImplementedError (asgi_webdav/provider/common.py:597)
         ☐ 更新文档 Current Limitations 表格, 补充 COPY 条目 (docs/reference/provider/webhdfs.en.md)
-    ☐ RFC 4918 合规性梳理
-        ✔ PUT 覆盖已有文件应返回 204 (RFC 4918 §9.7.1) @done(26-11-03 12:07)
-            - file_system/memory 本次修复; webhdfs 既有行为已合规(_precheck_source 判存在后返 204)
-        ☐ allprop 应包含 dead properties (§9.1; provider 层跳过 sidecar 加载所致; 与 fs PROPFIND 枚举批量化同任务实施, 单独修是性能回退)
-        ☐ collection href 尾斜杠 (§8.3 SHOULD; 波及所有客户端交互标识符, 需独立任务做客户端兼容验证)
-    ☐ 浏览器前台界面 @low
-        ☐ 更干净的目录过滤机制
-        ☐ 更好看的界面
-            ☐ HTMLX
-            ☐ 时区支持,自动使用浏览器时区
-            ☐ size自动单位
-            ☐ 可基于文件名/大小/时间/正反排序
-        ☐ 文件上传
-        ☐ 登出
-
-待实现(低优先级):
     ☐ 共享链接
         ☐ `/_/share/ + random string`
             - 只读?
@@ -223,7 +130,6 @@
     ☐ 代码清理
         ☐ DAVProvider.type 重命名为 name (asgi_webdav/provider/common.py:105)
         ☐ get_timezone() 支持从配置读取时区 (asgi_webdav/helpers.py:152)
-        ☐ PROPFIND 递归深度上限硬编码 99, 改为可配置 (asgi_webdav/provider/file_system.py:270)
         ☐ RedisCache 缓存实现 (asgi_webdav/cache.py:122)
         ☐ auth 失败信息与日志细化: "no permission" 消息泛化, logger.debug 级别硬编码 (asgi_webdav/auth.py:317,607,624)
         ☐ access log 中补充 anonymous 认证方式标签 (asgi_webdav/server.py:67)
@@ -231,18 +137,29 @@
         ☐ detect_charset 各编码检测用例恢复(当前被注释, 依赖 tests/test_zone/charset-*.txt) (tests/test_helpers.py:68)
         ☐ If 头解析异常路径用例补充 (tests/test_request_lock.py:533)
     ☐ lock_token 解析改用 py3.14+ uuid.NIL (asgi_webdav/request.py:500)
-
-待修复 bug(已确认):
-    ☐ 裸 raise 语句: 不在 except 块内, 触发时抛 RuntimeError 而非有意义的错误
-        - asgi_webdav/request.py:718 change_from_get_to_propfind_d1_for_dir_browser() 遇非 GET 请求
-        - asgi_webdav/helpers.py:67 guess_type() 参数非 str/Path
-        - asgi_webdav/provider/memory.py:389,398 _get_res_etag 系列; If 头引用不存在的资源即可触发
-    ☐ CORS 中间件缺 Origin 头时抛 ValueError 变成 500, 应返回 400 (asgi_webdav/middleware/cors.py:269)
-    ☐ WebHDFS PROPFIND Depth: infinity 直接抛 NotImplementedError 变成 500, 应返回 501 (asgi_webdav/provider/webhdfs.py:84)
-    ☐ do_get 遇非 200/206/416 状态码时返回无内容裸响应 (asgi_webdav/web_dav.py:355, 作者自标 bug)
-    ☐ do_head 将非 200 状态一律折叠为 404 (asgi_webdav/provider/common.py:771)
-
-待验证 bug:
+    ☐ 浏览器后台(内部)界面 @low
+        ☐ info界面
+            ☐ /_/admin/INDEX
+            ☐ /_/admin/config
+        ☐ 当前配置信息,JSON格式
+            ☐ 有无配置文件
+            ☐ 环境变量
+            ☐ 最终配置
+            ☐ 自动隐藏密码信息
+        ☐ 协程信息
+            - 目标为方便及时查看方便性能优化
+            ☐ 主要是读大文件的问题
+        ☐ 协助生成密码字段工具
+            - /_/admin/gpw
+    ☐ 浏览器前台界面 @low
+        ☐ 更干净的目录过滤机制
+        ☐ 更好看的界面
+            ☐ HTMLX
+            ☐ 时区支持,自动使用浏览器时区
+            ☐ size自动单位
+            ☐ 可基于文件名/大小/时间/正反排序
+        ☐ 文件上传
+        ☐ 登出
     ☐ 每次切换目录时在递归遍历目录下的所有文件
         - 0.3.1 以及以前没有这个问题
         - 当请求者不是浏览器的时候不遍历目录下所有文件
@@ -251,14 +168,27 @@
         - 如果客户端没有请求文件详细信息，不逐个文件检查 GuessTypeExtension
     ☐ 符号链接会导致错误
     ☐ macOS 文件系统大小写不敏感, HEAD 存在性检查行为与 Linux 不一致 (asgi_webdav/provider/file_system.py:426)
-
-待确定可行性/实现方案:
+periodic:
+    ☐ 每年(10月)定期更新上游依赖
+        - python
+            ☐ 性能检测工具
+        - docker
+            - 约束: 升级时所需要的 wheel 均已经有新版本(比如 bonsai/gssapi 等), 不得让 pip 解析到无 wheel 旧版落入源码编译
+parked:
+    ☐ 匿名自动匹配与凭据认证互相抵消, Finder 无法以登录用户身份挂载 (需设计调整)
+        - 真机实锤(26-10-17): anonymous.allow_missing_auth_header=True(config.py:60)时无 Authorization 头直接按匿名放行且不回 401 挑战(auth.py:581); WebDAVFS 这类只在收到挑战后才发凭据的客户端永远停在匿名身份
+        - 表现: Finder 用 username 挂载后目录列表按匿名权限过滤, 权限外的挂载点(/fs, /memory)不可见; 写操作也按匿名权限判定
+        - 修复方向(设计决策)
+            - 存在 account_mapping 用户时不自动匹配匿名(强制 401 挑战)
+            - 或引入独立开关让"匿名放行"与"可认证提升"共存
+            - 注意 Basic 客户端可主动带凭据不受影响, 仅挑战式(Digest/WebDAVFS)客户端受阻
+        - 临时绕过: 匿名用户加权限(可见性) / allow_missing_auth_header=false(强制登录)
+    ☐ OPTIONS 管线短路已评估, 搁置(26-11-05)
+        - 方案: 权限检查保留(OPTIONS 响应即暴露路径已映射, 401/403 是存在性屏蔽), 跳过 update_distribute_info/parser_body/分发链尾 + provider 预建响应头模板; 预估省 1.5~4µs(app 侧约 26µs), host c16 +2~5%、lima c16 +5~15%
+        - 判定: 低于 compare ±10% improved 判定带(先例 get/put 专项 1.19~1.75x), OPTIONS 为挂载级低频方法且 perf workload 角色是管线开销探针/回归观察面, 收益不抵全流程成本; 有效杠杆为共享开销削减(认证缓存去锁, 随重构 auth.py 实施)
     ☐ 统一 user/account 的概念 @low
         - 当前 user/account 的概念是混合的, 在代码中也是
         - 需要做出明确的定义和规则; 统一为一个名称?
     ☐ 完善的 LDAP 支持 @high
-    ☐ display server info in page `/_/admin` or `/_/` @high
-    ☐ Fail2ban(docker) @critical
     ☐ NFSProvider
     ☐ SQL database provider
-    ☐ 支持 docker health check @high, 参考 watchtowe
