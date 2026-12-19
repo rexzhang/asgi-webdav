@@ -94,7 +94,7 @@
                 - PROPFIND body 中非 str 的 ns_key 直接丢弃 (asgi_webdav/request.py:615), 正式修复参考 proppatch 的处理
         ☐ PROPFIND body 缺 DAV::prop 时仅返回裸 400, 无诊断信息 (asgi_webdav/request.py:609, asgi_webdav/web_dav.py:286)
         ✔ propfind 响应命名空间: xmlns 在根 multistatus 单次声明(D: 固定绑定 DAV:, 额外 ns 沿用 ns1.. 编号, litmus 实证兼容), 逐条目累积 xmlns 已移除; 实现于 propfind 响应渲染器重写 (asgi_webdav/property/propfind_response.py, micro 15.25ms => 1.39ms) @done(26-10-31)
-        ☐ proppatch 响应命名空间被丢弃, 统一以 D: 前缀返回 (asgi_webdav/provider/common.py:606)
+        ✔ proppatch 响应命名空间被丢弃, 统一以 D: 前缀返回 @done(26-12-19 18:32)
         ☐ proppatch 属性删除失败时 memory provider 仍返回 207, 是否应 409 (asgi_webdav/provider/memory.py:480)
         ☐ proppatch value 的 str() 强转可能不必要 (asgi_webdav/request.py:665)
         ☐ PROPFIND propname 未实现"仅返回属性名" (RFC 4918 §9.1); 标志位 propfind_only_fetch_property_name 设置后从未被读取 (asgi_webdav/request.py:479,600)
@@ -176,6 +176,11 @@
         ✔ dataclass-wizard 1.0.x @done(26-07-06)
 
 待实现:
+    ☐ 发布 v2.5.0 之前移除 property 旧导入路径兼容 re-export
+        - 待删除的 asgi_webdav.constants 兼容名: DAV_PROPERTY_BASIC_KEYS, DAVPropertyIdentity, DAVPropertyPatchEntry
+        - 待删除的 asgi_webdav.helpers 兼容名: get_dict_from_xml, get_xml_from_dict
+        - 待删除的 asgi_webdav.property.common 兼容名: DAVProperty, DAVPropertyBasicData
+        - 删除前确认仓库无旧路径引用, 并同步移除兼容性测试
     ☐ 重构 auth.py
         - https://github.com/rexzhang/asgi-webdav/issues/100
         - 性能优化点(随重构实施): 认证缓存去锁 —— DAVCacheMemory/DAVCacheExpiring 的 get/set/purge 去掉 asyncio.Lock(临界区内无 await、事件循环单线程天然串行、GIL 下 dict 操作原子), 所有认证请求每请求省 1~2µs

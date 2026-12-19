@@ -27,8 +27,6 @@ from asgi_webdav.constants import (
     RESPONSE_DATA_BLOCK_SIZE,
     DAVDepth,
     DAVPath,
-    DAVPropertyIdentity,
-    DAVPropertyPatchEntry,
     DAVResponseBodyStream,
     DAVResponseContentRange,
     DAVTime,
@@ -36,6 +34,7 @@ from asgi_webdav.constants import (
 from asgi_webdav.exceptions import DAVExceptionProviderInitFailed
 from asgi_webdav.helpers import detect_charset, generate_etag, guess_type
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
+from asgi_webdav.property.types import DAVPropertyIdentity, DAVPropertyPatchEntry
 from asgi_webdav.provider.common import (
     DAVProvider,
     DAVProviderFeature,

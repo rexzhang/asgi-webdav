@@ -13,7 +13,6 @@ from asgi_webdav.constants import (
     DAVLockObj,
     DAVMethod,
     DAVPath,
-    DAVPropertyIdentity,
     DAVRangeType,
     DAVRequestIf,
     DAVRequestIfConditionType,
@@ -23,14 +22,19 @@ from asgi_webdav.constants import (
     DAVResponseContentType,
 )
 from asgi_webdav.exceptions import DAVCodingError, DAVException
-from asgi_webdav.helpers import get_xml_from_dict, receive_all_data_in_one_call
+from asgi_webdav.helpers import receive_all_data_in_one_call
 from asgi_webdav.lock import DAVLockKeeper
-from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
+from asgi_webdav.property import (
+    DAVProperty,
+    DAVPropertyBasicData,
+    render_proppatch_multistatus,
+)
 from asgi_webdav.property.propfind_response import (
     PROPFIND_BASIC_DATA_GENERATORS,
     PropfindEntry,
     render_propfind_multistatus,
 )
+from asgi_webdav.property.xml import get_xml_from_dict
 from asgi_webdav.request import DAVRequest
 from asgi_webdav.response import DAVResponse
 
@@ -523,8 +527,8 @@ class DAVProvider:
 
         http_status = await self._do_proppatch(request)
         if http_status == 207:
-            sucess_ids = [x[0] for x in request.proppatch_entries]
-            message = self._create_proppatch_response(request, sucess_ids)
+            property_ids = [entry[0] for entry in request.proppatch_entries]
+            message = render_proppatch_multistatus(request.src_path, property_ids)
         else:
             message = b""
 
@@ -534,29 +538,6 @@ class DAVProvider:
 
     async def _do_proppatch(self, request: DAVRequest) -> int:
         raise NotImplementedError  # pragma: no cover
-
-    @staticmethod
-    def _create_proppatch_response(
-        request: DAVRequest, sucess_ids: list[DAVPropertyIdentity]
-    ) -> bytes:
-        data: dict[str, Any] = dict()
-        for ns, key in sucess_ids:
-            # data['ns1:{}'.format(item)] = None
-            data[f"D:{key}"] = None  # TODO namespace
-
-        data = {
-            "D:multistatus": {
-                "@xmlns:D": "DAV:",
-                "D:response": {
-                    "D:href": request.src_path,
-                    "D:propstat": {
-                        "D:prop": data,
-                        "D:status": "HTTP/1.1 200 OK",
-                    },
-                },
-            }
-        }
-        return get_xml_from_dict(data)
 
     """
     https://tools.ietf.org/html/rfc4918#page-46

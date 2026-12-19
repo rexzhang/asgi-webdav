@@ -15,6 +15,10 @@
     - fix(provider): validate DELETE If lock tokens and release deleted locks
         - Check covering and descendant lock tokens before deletion, returning 412/423 without partial deletes
         - Release locks rooted at the deleted resource after successful DELETE while retaining ancestor locks
+    - refactor(property): consolidate property parsing and rendering
+        - Move property types, models, XML helpers, and PROPFIND/PROPPATCH request parsers into asgi_webdav.property; keep deprecated re-exports until v2.5.0
+    - fix(proppatch): preserve request property namespaces in 207 responses
+        - Echo request property namespaces with root namespace declarations and NCName validation
 - Performance:
     - perf(compression): stream gzip and offload bounded large-response compression
         - zlib streaming with aggregated ASGI body writes; per-loop worker pools controlled by compression.worker_count (default 2, range 0..64), with sync fallback when lifespan state is unavailable

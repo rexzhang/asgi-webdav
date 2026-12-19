@@ -1028,7 +1028,10 @@ async def test_create_propfind_response_creationdate_precision_binding() -> None
 async def test_do_proppatch_success(dav_provider: DAVProvider) -> None:
     request = create_dav_request_object(method="PROPPATCH", path=RES_PATH_1.raw)
     request.body_is_parsed_success = True
-    request.proppatch_entries = [(("DAV:", "author"), "tester", True)]
+    request.proppatch_entries = [
+        (("DAV:", "author"), "tester", True),
+        (("http://example.com/ns", "status"), "draft", True),
+    ]
     request.lock_ifs = []
 
     dav_provider._do_proppatch = AsyncMock(  # type: ignore[method-assign]
@@ -1038,10 +1041,14 @@ async def test_do_proppatch_success(dav_provider: DAVProvider) -> None:
     response = await dav_provider.do_proppatch(request)
 
     assert response.status == 207
+    assert response.headers[b"Content-Type"] == b"application/xml"
     content = response.content
     assert isinstance(content, bytes)
     assert b"D:multistatus" in content
     assert b"200 OK" in content
+    assert b'xmlns:ns1="http://example.com/ns"' in content
+    assert b"<D:author/>" in content
+    assert b"<ns1:status/>" in content
 
 
 @pytest.mark.asyncio
@@ -1111,6 +1118,7 @@ async def test_do_proppatch_non_207_empty_body(dav_provider: DAVProvider) -> Non
 
     assert response.status == 200
     assert response.content == b""
+    assert response.headers[b"Content-Type"] == b"application/xml"
 
 
 # ---- RFC 4918 9.3 MKCOL ----

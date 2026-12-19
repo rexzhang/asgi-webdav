@@ -11,18 +11,18 @@ from xml.etree import ElementTree
 import pytest
 
 from asgi_webdav.constants import (
-    DAV_PROPERTY_BASIC_KEYS,
     DAVCreationDatePrecision,
     DAVDepth,
     DAVLockObj,
     DAVLockScope,
     DAVPath,
-    DAVPropertyIdentity,
     DAVTime,
 )
 from asgi_webdav.property import (
+    DAV_PROPERTY_BASIC_KEYS,
     DAVProperty,
     DAVPropertyBasicData,
+    DAVPropertyIdentity,
     PropfindEntry,
     render_propfind_multistatus,
 )
@@ -250,6 +250,20 @@ def test_render_extra_ns_numbering_and_root_declaration() -> None:
     )
     assert b"<ns1:author>alice</ns1:author>" in result
     assert b"<ns2:editor>bob</ns2:editor>" in result
+    _parse(result)
+
+
+def test_render_extra_dav_ns_keeps_existing_nsn_behavior() -> None:
+    entry = _make_entry(
+        "/fs/a",
+        display_name="a",
+        extra_data={("DAV:", "lockdiscovery"): "value"},
+    )
+
+    result = render_propfind_multistatus([entry], None)
+
+    assert b'xmlns:ns1="DAV:"' in result
+    assert b"<ns1:lockdiscovery>value</ns1:lockdiscovery>" in result
     _parse(result)
 
 

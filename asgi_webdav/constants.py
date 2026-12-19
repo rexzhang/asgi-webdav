@@ -11,6 +11,7 @@ from typing import Any, Protocol, TypeAlias
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from asgi_webdav._compat import deprecated_getattr as _deprecated_getattr
 from asgi_webdav.exceptions import DAVCodingError
 
 # Common ---
@@ -616,30 +617,6 @@ class DAVLockObjSet:
         return f"DAVLockObjSet({self.lock_scope.name}, {len(self._data)})"
 
 
-# Property ---
-DAV_PROPERTY_BASIC_KEYS = {
-    # Identify
-    "displayname",
-    "getetag",
-    # Date Time
-    "creationdate",
-    "getlastmodified",
-    # File Properties
-    "getcontenttype",
-    "getcontentlength",
-    # 'getcontentlanguage',
-    # is dir
-    "resourcetype",
-    # 'supportedlock', 'lockdiscovery'
-    # 'executable'
-}
-
-# (ns, key)
-DAVPropertyIdentity: TypeAlias = tuple[str, str]
-# (DAVPropertyIdentity, value, set<True>/remove<False>)
-DAVPropertyPatchEntry: TypeAlias = tuple[DAVPropertyIdentity, str, bool]
-
-
 # Range ---
 # - 从 0 开始计数
 # - 左右均为闭区间
@@ -898,3 +875,22 @@ class AppEntryParameters:
 
     logging_display_datetime: bool = True
     logging_use_colors: bool = True
+
+
+_PROPERTY_COMPAT_NAMES = frozenset(
+    {
+        "DAV_PROPERTY_BASIC_KEYS",
+        "DAVPropertyIdentity",
+        "DAVPropertyPatchEntry",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    return _deprecated_getattr(
+        __name__,
+        name,
+        _PROPERTY_COMPAT_NAMES,
+        "asgi_webdav.property.types",
+        "v2.5.0",
+    )

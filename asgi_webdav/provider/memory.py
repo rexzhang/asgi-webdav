@@ -10,12 +10,12 @@ from asgiref.typing import HTTPDisconnectEvent, HTTPRequestEvent
 from asgi_webdav.constants import (
     DAVDepth,
     DAVPath,
-    DAVPropertyIdentity,
     DAVResponseBodyStream,
     DAVResponseContentRange,
     DAVTime,
 )
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
+from asgi_webdav.property.types import DAVPropertyIdentity
 from asgi_webdav.provider.common import (
     DAVProvider,
     DAVProviderFeature,

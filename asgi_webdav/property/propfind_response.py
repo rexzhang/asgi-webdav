@@ -1,26 +1,28 @@
 """PROPFIND 207 multistatus renderer (RFC 4918 9.1).
 
-Direct string writer replacing xmltodict.unparse on the PROPFIND response
-path; PROPPATCH and LOCK responses still go through
-helpers.get_xml_from_dict (xmltodict).
+Direct string writer for PROPFIND responses; LOCK responses still go
+through asgi_webdav.property.xml.get_xml_from_dict (xmltodict).
 """
 
 from __future__ import annotations
 
 import re
-import urllib.parse
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from logging import getLogger
-from xml.sax.saxutils import escape, quoteattr
+from xml.sax.saxutils import escape
 
 from asgi_webdav.constants import DAVCreationDatePrecision, DAVLockObj
-from asgi_webdav.property.common import DAVProperty, DAVPropertyBasicData
+from asgi_webdav.property.models import DAVProperty, DAVPropertyBasicData
+from asgi_webdav.property.xml import (
+    STATUS_OK,
+    allocate_namespace_prefix,
+    quote_href,
+    render_multistatus_document,
+)
 
 logger = getLogger(__name__)
 
-_XML_DECLARATION = '<?xml version="1.0" encoding="utf-8"?>'
-_STATUS_OK = "HTTP/1.1 200 OK"
 _STATUS_NOT_FOUND = "HTTP/1.1 404 Not Found"
 
 # basic property values are safe by construction (etag = md5 hex, dates in
@@ -56,14 +58,14 @@ def _extra_element_name(ns_map: dict[str, str], ns: str, key: str) -> str | None
         # no namespace -> bare local name
         return key
 
-    ns_id = ns_map.setdefault(ns, f"ns{len(ns_map) + 1}")
+    ns_id = allocate_namespace_prefix(ns_map, ns)
     return f"{ns_id}:{key}"
 
 
 def _render_lock_discovery(lock_obj: DAVLockObj) -> str:
     # keep element order in sync with DAVProvider._create_data_lock_discovery
     # (provider/common.py, LOCK response path)
-    lockroot_href = urllib.parse.quote(lock_obj.path.raw, encoding="utf-8")
+    lockroot_href = quote_href(lock_obj.path.raw)
     return (
         "<D:lockdiscovery><D:activelock>"
         "<D:locktype><D:write/></D:locktype>"
@@ -130,7 +132,7 @@ def render_propfind_multistatus(
     for entry in entries:
         dav_property = entry.dav_property
         parts.append("<D:response><D:href>")
-        parts.append(urllib.parse.quote(dav_property.href_path.raw, encoding="utf-8"))
+        parts.append(quote_href(dav_property.href_path.raw))
         parts.append("</D:href><D:propstat><D:prop>")
 
         if basic_data_generator is None:
@@ -162,7 +164,7 @@ def render_propfind_multistatus(
         else:
             parts.append(_render_lock_discovery(entry.lock_obj))
 
-        parts.append(f"</D:prop><D:status>{_STATUS_OK}</D:status></D:propstat>")
+        parts.append(f"</D:prop><D:status>{STATUS_OK}</D:status></D:propstat>")
 
         not_found_names: list[str] = []
         for ns, key in dav_property.extra_not_found:
@@ -180,11 +182,4 @@ def render_propfind_multistatus(
 
     # namespaces are known in full only after the body is rendered, so they
     # are declared once on the root element here
-    ns_attrs = "".join(
-        f" xmlns:{ns_id}={quoteattr(ns)}" for ns, ns_id in ns_map.items()
-    )
-    return (
-        f'{_XML_DECLARATION}<D:multistatus xmlns:D="DAV:"{ns_attrs}>'
-        + "".join(parts)
-        + "</D:multistatus>"
-    ).encode("utf-8")
+    return render_multistatus_document(ns_map, "".join(parts))

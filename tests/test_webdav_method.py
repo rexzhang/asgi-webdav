@@ -71,6 +71,24 @@ PROPPATCH_REMOVE_MISSING_BODY = (
     b"<D:remove><D:prop><Z:never-existed/></D:prop></D:remove>"
     b"</D:propertyupdate>"
 )
+PROPPATCH_MICROSOFT_SET_BODY = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:">'
+    b"<D:set><D:prop><Z:Win32LastModifiedTime>value</Z:Win32LastModifiedTime>"
+    b"</D:prop></D:set></D:propertyupdate>"
+)
+PROPPATCH_MICROSOFT_REMOVE_BODY = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:">'
+    b"<D:remove><D:prop><Z:Win32LastModifiedTime/></D:prop></D:remove>"
+    b"</D:propertyupdate>"
+)
+PROPFIND_MICROSOFT_EXTRA_KEYS_BODY = (
+    b'<?xml version="1.0" encoding="utf-8"?>'
+    b'<D:propfind xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:">'
+    b"<D:prop><Z:Win32LastModifiedTime/></D:prop>"
+    b"</D:propfind>"
+)
 LOCK_BODY = (
     b'<?xml version="1.0" encoding="utf-8" ?>'
     b'<D:lockinfo xmlns:D="DAV:">'
@@ -472,6 +490,9 @@ async def test_method_proppatch_set_and_remove(
     assert response.status == 207
     content = await get_response_content(response)
     assert b"200 OK" in content
+    assert b'xmlns:ns1="http://example.com/ns"' in content
+    assert b"<ns1:author/>" in content
+    assert b"<ns1:status/>" in content
 
     # the property is readable via PROPFIND with named extra keys
     scope, receive = get_test_scope(
@@ -488,6 +509,7 @@ async def test_method_proppatch_set_and_remove(
     assert response.status == 207
     content = await get_response_content(response)
     assert b"200 OK" in content
+    assert b"<ns1:author/>" in content
 
     scope, receive = get_test_scope(
         "PROPFIND", PROPFIND_EXTRA_KEYS_BODY, target, depth="0"
@@ -516,6 +538,51 @@ async def test_method_proppatch_remove_missing_is_ok(
     scope, receive = get_test_scope("PROPPATCH", PROPPATCH_REMOVE_MISSING_BODY, target)
     _, response = await server.handle(scope, receive, fake_send)
     assert response.status == 207
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_name", PROVIDER_NAMES)
+async def test_method_proppatch_microsoft_namespace_roundtrip(
+    setup: tuple[DAVApp, str], provider_name: str
+) -> None:
+    server, base_path = setup
+    target = f"{base_path}/prop_microsoft"
+
+    scope, receive = get_test_scope("PUT", b"data", target)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 201
+
+    scope, receive = get_test_scope("PROPPATCH", PROPPATCH_MICROSOFT_SET_BODY, target)
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b'xmlns:ns1="urn:schemas-microsoft-com:"' in content
+    assert b"<ns1:Win32LastModifiedTime/>" in content
+
+    scope, receive = get_test_scope(
+        "PROPFIND", PROPFIND_MICROSOFT_EXTRA_KEYS_BODY, target, depth="0"
+    )
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"value" in content
+
+    scope, receive = get_test_scope(
+        "PROPPATCH", PROPPATCH_MICROSOFT_REMOVE_BODY, target
+    )
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"<ns1:Win32LastModifiedTime/>" in content
+
+    scope, receive = get_test_scope(
+        "PROPFIND", PROPFIND_MICROSOFT_EXTRA_KEYS_BODY, target, depth="0"
+    )
+    _, response = await server.handle(scope, receive, fake_send)
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"value" not in content
+    assert b"404" in content
 
 
 # ---- RFC 4918 §9.3 MKCOL ----

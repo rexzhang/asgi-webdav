@@ -13,15 +13,12 @@ from uuid import UUID
 from asgiref.typing import ASGIReceiveCallable, ASGISendCallable, HTTPScope
 
 from asgi_webdav.constants import (
-    DAV_PROPERTY_BASIC_KEYS,
     DAVDepth,
     DAVHeaders,
     DAVLockScope,
     DAVLockTimeoutMaxValue,
     DAVMethod,
     DAVPath,
-    DAVPropertyIdentity,
-    DAVPropertyPatchEntry,
     DAVRangeType,
     DAVRequestBodyLock,
     DAVRequestIf,
@@ -31,12 +28,15 @@ from asgi_webdav.constants import (
     DAVUser,
 )
 from asgi_webdav.exceptions import DAVCodingError, DAVRequestParseError
-from asgi_webdav.helpers import get_dict_from_xml, is_etag, receive_all_data_in_one_call
+from asgi_webdav.helpers import is_etag, receive_all_data_in_one_call
+from asgi_webdav.property.request_parser import (
+    parse_propfind_body,
+    parse_proppatch_body,
+)
+from asgi_webdav.property.types import DAVPropertyIdentity, DAVPropertyPatchEntry
+from asgi_webdav.property.xml import get_dict_from_xml
 
 logger = getLogger(__name__)
-
-
-_XML_NAME_SPACE_TAG = "@xmlns"
 
 
 # https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Headers/If-Range
@@ -644,115 +644,24 @@ class DAVRequest:
         if self.dst_path:
             self.dist_dst_path = self.dst_path.get_child(dist_prefix)
 
-    @staticmethod
-    def _cut_ns_key(ns_key: str) -> tuple[str, str]:
-        index = ns_key.rfind(":")
-        if index == -1:
-            return "", ns_key
-        else:
-            return ns_key[:index], ns_key[index + 1 :]
-
     async def _parser_body_propfind(self) -> bool:
-        """
-        A client may choose not to submit a request body.  An empty PROPFIND
-           request body MUST be treated as if it were an 'allprop' request.
-        """
-        if len(self.body) == 0:
-            # allprop
-            return True
-
-        data = get_dict_from_xml(self.body, "propfind")
-        if not data:
+        parsed = parse_propfind_body(self.body)
+        if parsed is None:
             return False
 
-        if "propname" in data:
-            self.propfind_only_fetch_property_name = True
-            return True
-
-        if "DAV::allprop" in data:
-            return True
-        else:
-            self.propfind_fetch_all_property = False
-
-        if "DAV::prop" not in data:
-            # TODO error
-            return False
-
-        for ns_key in data["DAV::prop"]:
-            if not isinstance(ns_key, str):
-                # app filebar: {'@xmlns': {'D': 'DAV:'}, 'DAV::prop': [{'DAV::quota-used-bytes': None}, {'DAV::quota-available-bytes': None}, {'DAV::resourcetype': None}]}
-                # TODO: 临时解决方案,直接丢弃.后续需要参考 proppatch 方法的处理
-                continue
-
-            ns, key = self._cut_ns_key(ns_key)
-            if key in DAV_PROPERTY_BASIC_KEYS:
-                self.propfind_basic_keys.add(key)
-            else:
-                self.propfind_extra_keys.append((ns, key))
-
-        if len(self.propfind_extra_keys) == 0:
-            self.propfind_only_fetch_basic = True
-
+        self.propfind_only_fetch_property_name = parsed.only_fetch_property_name
+        self.propfind_fetch_all_property = parsed.fetch_all_property
+        self.propfind_only_fetch_basic = parsed.only_fetch_basic
+        self.propfind_basic_keys = parsed.basic_keys
+        self.propfind_extra_keys = parsed.extra_keys
         return True
 
     async def _parser_body_proppatch(self) -> bool:
-        data = get_dict_from_xml(self.body, "propertyupdate")
-        if not data:
+        parsed = parse_proppatch_body(self.body)
+        if parsed is None:
             return False
 
-        for action, action_data in data.items():
-            if action == _XML_NAME_SPACE_TAG:
-                continue
-
-            _, action_method = self._cut_ns_key(action)
-            if action_method == "set":
-                method = True
-            else:
-                # remove
-                method = False
-
-            if isinstance(action_data, dict):
-                # 当 action 只有一条的时候, actions_data 是一个 dict, 需要转换为 list 以便后续处理
-                action_data = [action_data]
-
-            for action_item in action_data:
-
-                prop_container = action_item["DAV::prop"]
-                # single-key dict: one property; list: several properties
-                # (clients that declare namespaces on the root element)
-                prop_items = (
-                    list(prop_container.items())
-                    if isinstance(prop_container, dict)
-                    else [
-                        (ns_key, prop_value)
-                        for single in prop_container
-                        for ns_key, prop_value in single.items()
-                    ]
-                )
-
-                for ns_key, dav_prop_data in prop_items:
-                    ns, key = self._cut_ns_key(ns_key)
-
-                    # value = value.get("#text")
-                    value = None
-                    if isinstance(dav_prop_data, dict):
-                        # the element carries attributes or child elements
-                        for prop_key, prop_value in dav_prop_data.items():
-                            if prop_key == _XML_NAME_SPACE_TAG:
-                                continue
-                            if prop_key == "#text":
-                                value = prop_value
-                            else:
-                                _, value = self._cut_ns_key(prop_key)
-                    else:
-                        # plain text (or None for a self-closing element)
-                        value = dav_prop_data
-
-                    if not isinstance(value, str):
-                        value = str(value)  # TODO: 可能不需要转换?
-
-                    self.proppatch_entries.append(((ns, key), value, method))
-
+        self.proppatch_entries.extend(parsed.entries)
         return True
 
     async def _parser_body_lock(self) -> bool:

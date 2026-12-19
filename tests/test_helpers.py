@@ -9,13 +9,13 @@ from asgi_webdav.config import get_global_config
 from asgi_webdav.constants import AppEntryParameters
 from asgi_webdav.helpers import (
     detect_charset,
-    get_dict_from_xml,
     get_str_from_first_brackets,
     get_timezone,
     guess_type,
     is_browser_user_agent,
     receive_all_data_in_one_call,
 )
+from asgi_webdav.property.xml import get_dict_from_xml
 from asgi_webdav.response.common import merge_vary_value
 
 from .kits.common import (

@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
-import xml.parsers.expat
 from logging import getLogger
 from os import getenv
 from pathlib import Path
@@ -21,7 +20,6 @@ else:
     from mimetypes import guess_type as mimetypes_guess_file_type  # pragma: no cover
 
 import aiofiles
-import xmltodict
 from asgiref.typing import (
     ASGIReceiveCallable,
     HTTPDisconnectEvent,
@@ -29,6 +27,7 @@ from asgiref.typing import (
 )
 from chardet import UniversalDetector
 
+from asgi_webdav._compat import deprecated_getattr as _deprecated_getattr
 from asgi_webdav.config import Config
 
 logger = getLogger(__name__)
@@ -132,32 +131,6 @@ def is_browser_user_agent(user_agent: str | bytes | None) -> bool:
     return True
 
 
-def get_xml_from_dict(data: dict[str, Any]) -> bytes:
-    return (
-        xmltodict.unparse(data, short_empty_elements=True)
-        .replace("\n", "")
-        .encode("utf-8")
-    )
-
-
-def get_dict_from_xml(data: bytes, propert_type: str) -> dict[str, Any]:
-    try:
-        result = xmltodict.parse(data, process_namespaces=True)
-
-    except (xmltodict.ParsingInterrupted, xml.parsers.expat.ExpatError) as e:
-        logger.warning(f"parser XML {propert_type} failed: {e}, xml: {data.decode()}")
-        return {}
-
-    try:
-        result = result[f"DAV::{propert_type}"]
-
-    except (ValueError, KeyError) as e:
-        logger.warning(f"parser XML {propert_type} failed: {e}, xml: {data.decode()}")
-        return {}
-
-    return result  # type: ignore
-
-
 def get_timezone() -> ZoneInfo:
     # TODO: support get zone info from config, maybe?
     env_value = getenv("TZ")
@@ -183,3 +156,16 @@ def get_str_from_first_brackets(input: str, start: str, end: str) -> str | None:
         return None
 
     return input[begin_index + 1 : end_index]
+
+
+_XML_COMPAT_NAMES = frozenset({"get_dict_from_xml", "get_xml_from_dict"})
+
+
+def __getattr__(name: str) -> Any:
+    return _deprecated_getattr(
+        __name__,
+        name,
+        _XML_COMPAT_NAMES,
+        "asgi_webdav.property.xml",
+        "v2.5.0",
+    )

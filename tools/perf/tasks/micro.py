@@ -30,12 +30,13 @@ from pathlib import Path
 from typing import TextIO
 
 from asgi_webdav.constants import DAVPath, DAVTime
-from asgi_webdav.helpers import generate_etag, get_dict_from_xml
+from asgi_webdav.helpers import generate_etag
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
 from asgi_webdav.property.propfind_response import (
     PropfindEntry,
     render_propfind_multistatus,
 )
+from asgi_webdav.property.xml import get_dict_from_xml
 
 BENCH_NUMBER = 20_000
 BENCH_REPEAT = 5

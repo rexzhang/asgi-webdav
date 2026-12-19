@@ -19,7 +19,6 @@ from asgiref.typing import HTTPDisconnectEvent, HTTPRequestEvent
 from asgi_webdav.constants import (
     DAVDepth,
     DAVPath,
-    DAVPropertyIdentity,
     DAVResponseBodyGenerator,
     DAVResponseBodyStream,
     DAVResponseContentRange,
@@ -28,6 +27,7 @@ from asgi_webdav.constants import (
 from asgi_webdav.exceptions import DAVExceptionProviderInitFailed
 from asgi_webdav.helpers import guess_type
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
+from asgi_webdav.property.types import DAVPropertyIdentity
 from asgi_webdav.provider.common import (
     DAVProvider,
     DAVProviderFeature,
