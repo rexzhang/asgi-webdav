@@ -61,33 +61,33 @@
     
       <link rel="stylesheet" href="../../../assets/document_dates/fonts/material-icons.css">
     
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/tippy.css">
-    
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/backdrop.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/shift-away.css">
+    
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/light.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/material.css">
     
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/backdrop.css">
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/tippy.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/core/core.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/fonts/material-icons.css">
     
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/tippy.css">
-    
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/backdrop.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/shift-away.css">
+    
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/light.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/material.css">
     
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/backdrop.css">
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/tippy.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/core/core.css">
     
@@ -2208,7 +2208,7 @@
                   
 
 <h1 id="gil-ft">性能测量与兼容性验证指南（GIL / FT）<a class="headerlink" href="#gil-ft" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-10-13'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-10-13T06:15:56+00:00'>2026-10-13</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-18'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-18T13:21:34+00:00'>2026-12-18</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-10-13'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-10-13T06:15:56+00:00'>2026-10-13</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-19'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-19T04:17:17+00:00'>2026-12-19</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
 
 <p>本项目附带一套测量工具（<code>tools/perf</code>，入口 <code>python -m tools.perf</code>），用于检查两个方向的问题：</p>
 <ol>
@@ -2281,7 +2281,7 @@
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># 前置检查（解释器矩阵 / oha / lima / Tachyon 权限）</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>preflight
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
-</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># 生成固定数据（含 4k/64m 文本、HTML 与不可压缩样本；按清单补齐缺失文件）</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># 生成固定数据（含 4k/64m 文本、HTML/JSON、阈值边界样本与不可压缩样本；按清单补齐缺失文件）</span>
 </span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>fixtures
 </span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
 </span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="c1"># 兼容性：pytest 全套 + 冒烟负载 + 环境采集</span>
@@ -2431,9 +2431,10 @@
 <p>FT 压缩卸载/并行优化验证要点：</p>
 <ul>
 <li><code>compression.worker_count</code> 默认 <code>2</code>，把大响应压缩移出事件循环并允许不同响应并行压缩；<code>0</code> 表示事件循环同步压缩，<code>1</code> 只卸载不并行，<code>2</code> 及以上允许并发压缩任务。用户可按可用 CPU 核数调整（建议为事件循环和其他工作预留余量，可参考 <code>CPU 核数 - 1</code>）。性能测试未显式指定 <code>--compression-worker-count</code> 时统一按 <code>min(4, CPU 核数 - 1)</code> 计算：host 取宿主核数，VM 取 guest 核数。单并发只验证压缩通路，不能验证跨响应并行。</li>
-<li><code>vm bench</code> 支持 <code>-w/--workload</code>、<code>-c/--concurrency</code> 与 <code>--compression-worker-count</code> 选择专项矩阵；<code>-w</code>/<code>-c</code> 会覆盖 <code>--quick</code> 默认，且并发必须为正整数。</li>
+<li><code>vm bench</code> 支持 <code>-w/--workload</code>、<code>-c/--concurrency</code> 与 <code>--compression-worker-count</code> 选择专项矩阵；<code>-w</code>/<code>-c</code> 会覆盖 <code>--quick</code> 默认，且并发必须为正整数。非 quick 调优可用 <code>--duration</code>、<code>--repeats</code>、<code>--warmup</code> 显式覆盖时长、重复次数和预热次数；与 <code>--quick</code> 同时传入时按用法错误拒绝。</li>
+<li>压缩参数调优实验用 <code>--compression-level</code>（<code>fast</code>/<code>recommend</code>/<code>best</code>）与 <code>--compression-min-length</code>（映射到 <code>content_minimum_length</code>，非负整数）记录每次 run 的生效参数到 <code>matrix.json</code> 与 <code>config-*.toml</code>。三种编码（gzip/deflate/zstd）的专项 workload 均可显式选择；<code>get-*-threshold</code> workload 不固定预期编码，用于阈值扫描时同时覆盖压缩与 identity 响应。固定边界由 <code>get-512b-text-identity</code>（默认 1024 B 下预期 identity）、<code>get-512b-text-forced-{gzip,deflate,zstd}</code>（<code>identity;q=0</code> 强制压缩）与 <code>get-1k-text-{gzip,deflate,zstd}</code>（1024 B 等阈值压缩）确认；<code>get-1m-incompressible-{gzip,deflate,zstd}-stream</code> 与 <code>get-1m-incompressible-identity</code> 用于低收益对照。调优时显式固定 <code>--compression-worker-count 2</code>，每档使用独立 <code>--run-dir</code>，默认不保存基线；VM 同步实验代码用 <code>vm sync-repo --tracked-only</code>，只归档当前跟踪文件并排除私有路径。</li>
 <li>并发压缩对照应使用持续负载 <code>get-64m-text-gzip-stream</code>，配合 <code>propfind-1-1000-gzip</code>（PROPFIND 返回 207）与 <code>get-4k-text-gzip</code>（小响应对照）。每档使用独立 <code>--run-dir</code>，串行执行并分别检查 <code>py315-lima</code>（GIL）与 <code>py315t-lima</code>（FT）两条 VM 腿；zlib 在 GIL 构建下也会释放 GIL，因此应比较两腿随 <code>worker_count</code> 变化的增量，而不是只看 GIL 与 FT 的绝对值。专项矩阵默认不自动保存基线，需要保存时加 <code>--save-baseline</code>。</li>
-<li>结果中 <code>errors</code> 与 <code>mismatches</code> 必须为 0；<code>vm bench</code> 任一不满足会以非零退出。run 目录内 <code>bench/&lt;label&gt;/matrix.json</code> 记录生效参数与 <code>generated_at</code>（生成时间），<code>bench/&lt;label&gt;/config-*.toml</code> 保存本次服务器配置，用于核对。<code>errors</code>/<code>mismatches</code> 是全部有效 repeats 的总数，<code>requests</code> 与延迟取代表性的中位吞吐 repeat，不能用两者相除计算错误率；<code>server_cpu_s</code> 是平均每轮 CPU，换算 CPU/请求时使用代表轮 <code>requests</code> 并标注为近似值。</li>
+<li>结果中 <code>errors</code> 与 <code>mismatches</code> 必须为 0；<code>vm bench</code> 任一不满足会以非零退出。run 目录内 <code>bench/&lt;label&gt;/matrix.json</code> 记录生效参数（含 <code>compression_level</code>、<code>compression_min_length</code>）与 <code>generated_at</code>（生成时间），<code>bench/&lt;label&gt;/config-*.toml</code> 保存本次服务器配置，用于核对。<code>errors</code>/<code>mismatches</code> 是全部有效 repeats 的总数，<code>requests</code> 与延迟取代表性的中位吞吐 repeat，不能用两者相除计算错误率；<code>server_cpu_s</code> 是平均每轮 CPU，换算 CPU/请求时使用代表轮 <code>requests</code> 并标注为近似值。</li>
 </ul>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># 示例：GIL/FT 两腿在 VM 内分别跑 worker_count=0/1/2（每档独立 run-dir，严格串行）</span>
 </span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>tools.perf<span class="w"> </span>vm<span class="w"> </span>bench<span class="w"> </span><span class="se">\</span>
@@ -2537,7 +2538,7 @@
 </ul>
 <h2 id="9">9. 指标与解读口径<a class="headerlink" href="#9" title="Permanent link">&para;</a></h2>
 <ul>
-<li>指标：RPS（吞吐）、p99 延迟、cpu_per_req（服务器每请求 CPU 秒，由 <code>ps</code> 读取子进程 CPU 时间差得出）；driver 另记录 first_byte_ms、first_body_ms、decodable_ms 与 mismatches。无成功样本、无响应体或解码器不可用时对应指标为 null，摘要与 compare 显示 n/a。</li>
+<li>指标：RPS（吞吐）、p99 延迟、cpu_per_req（服务器每请求 CPU 秒，由 <code>ps</code> 读取子进程 CPU 时间差得出）；driver 另记录 first_byte_ms、first_body_ms、decodable_ms、mismatches、bytes_read 与 uncompressed_bytes，并根据 <code>X-Uncompressed-Content-Length</code>（identity 响应以响应体字节计）算出 <code>compression_ratio</code>；无成功样本、无响应体、未知未压缩长度或解码器不可用时对应指标为 null，摘要与 compare 显示 n/a；<code>compare --metric compression_ratio</code> 可用于压缩率对比。</li>
 <li>统计：每个组合先跑 1 次预热（丢弃），再跑 N 次重复（默认 5），取 median；MAD/median &gt; 5% 在 summary 标记 <code>unstable</code>；组合之间强制 cooldown（默认 2s）。</li>
 <li>解读规则：<ul>
 <li>以 median 为准；<code>unstable</code> 标记的样本不要用来下结论（增大 repeat 重测）。</li>

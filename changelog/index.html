@@ -61,17 +61,17 @@
     
       <link rel="stylesheet" href="../assets/document_dates/fonts/material-icons.css">
     
-      <link rel="stylesheet" href="../assets/document_dates/tippy/tippy.css">
-    
-      <link rel="stylesheet" href="../assets/document_dates/tippy/scale.css">
+      <link rel="stylesheet" href="../assets/document_dates/tippy/backdrop.css">
     
       <link rel="stylesheet" href="../assets/document_dates/tippy/shift-away.css">
+    
+      <link rel="stylesheet" href="../assets/document_dates/tippy/scale.css">
     
       <link rel="stylesheet" href="../assets/document_dates/tippy/light.css">
     
       <link rel="stylesheet" href="../assets/document_dates/tippy/material.css">
     
-      <link rel="stylesheet" href="../assets/document_dates/tippy/backdrop.css">
+      <link rel="stylesheet" href="../assets/document_dates/tippy/tippy.css">
     
       <link rel="stylesheet" href="../assets/document_dates/core/core.css">
     
@@ -2504,7 +2504,7 @@
                   
 
 <h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2022-02-26'><span class='material-icons' data-icon='doc_created'></span><time datetime='2022-02-26T10:24:03+00:00'>2022-02-26</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-18'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-18T13:21:34+00:00'>2026-12-18</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div><div class='avatar-wrapper' data-name='Pau Tallada Crespí' data-tippy-content data-tippy-raw='<a href="mailto:pau.tallada@gmail.com">Pau Tallada Crespí</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='pau.tallada@gmail.com' /></div><div class='avatar-wrapper' data-name='sbogaart@pic.es' data-tippy-content data-tippy-raw='<a href="mailto:sbogaart@pic.es">sbogaart@pic.es</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='sbogaart@pic.es' /></div><div class='avatar-wrapper' data-name='silviavandenbogaartmarzola' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">silviavandenbogaartmarzola</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2022-02-26'><span class='material-icons' data-icon='doc_created'></span><time datetime='2022-02-26T10:24:03+00:00'>2022-02-26</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-19'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-19T06:16:57+00:00'>2026-12-19</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div><div class='avatar-wrapper' data-name='Pau Tallada Crespí' data-tippy-content data-tippy-raw='<a href="mailto:pau.tallada@gmail.com">Pau Tallada Crespí</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='pau.tallada@gmail.com' /></div><div class='avatar-wrapper' data-name='sbogaart@pic.es' data-tippy-content data-tippy-raw='<a href="mailto:sbogaart@pic.es">sbogaart@pic.es</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='sbogaart@pic.es' /></div><div class='avatar-wrapper' data-name='silviavandenbogaartmarzola' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">silviavandenbogaartmarzola</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div></div></div></div></div>
 
 <h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
 <ul>
@@ -2554,6 +2554,16 @@
 <li>Record per-label matrix manifests, aggregate repeat errors/mismatches, fetch effective configs and guard run-dir reuse</li>
 </ul>
 </li>
+<li>perf(compression): expose minimum content length and unify level mapping<ul>
+<li>Make content_minimum_length configurable (default 1024) and centralize gzip/deflate/zstd level mapping</li>
+<li>Preserve the existing positional Compression worker_count argument and document threshold semantics</li>
+</ul>
+</li>
+<li>perf(tools): add compression tuning matrix and ratio metrics<ul>
+<li>Add compression level/min-length bench options, multi-encoding and threshold workloads, deterministic size/JSON fixtures, and compression_ratio metrics</li>
+<li>Add fixed threshold boundary workloads and zero-body-safe byte accounting; add VM timing overrides and tracked-only repo sync excluding private files</li>
+</ul>
+</li>
 </ul>
 </li>
 <li>Template system:<ul>
@@ -2584,7 +2594,11 @@
 </ul>
 </li>
 <li>refactor(response): split the response module into a managed package<ul>
-<li>response/common.py centralizes header helpers and shared response types; dedicated model, negotiation, codecs, compression, senders, and hide modules replace the monolith</li>
+<li>response/common.py centralizes header helpers and shared response types; dedicated response, compression, senders, and hide modules replace the monolith</li>
+</ul>
+</li>
+<li>refactor(response): consolidate compression and sender modules<ul>
+<li>merge codecs and negotiation into compression.py, move response compression decisions there, rename model.py to response.py, and move compression config validators from constants.py into config.py</li>
 </ul>
 </li>
 </ul>

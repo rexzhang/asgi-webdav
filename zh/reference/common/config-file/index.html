@@ -61,33 +61,33 @@
     
       <link rel="stylesheet" href="../../../../assets/document_dates/fonts/material-icons.css">
     
-      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/tippy.css">
-    
-      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/scale.css">
+      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/backdrop.css">
     
       <link rel="stylesheet" href="../../../../assets/document_dates/tippy/shift-away.css">
+    
+      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/scale.css">
     
       <link rel="stylesheet" href="../../../../assets/document_dates/tippy/light.css">
     
       <link rel="stylesheet" href="../../../../assets/document_dates/tippy/material.css">
     
-      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/backdrop.css">
+      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/tippy.css">
     
       <link rel="stylesheet" href="../../../../assets/document_dates/core/core.css">
     
       <link rel="stylesheet" href="../../../../assets/document_dates/fonts/material-icons.css">
     
-      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/tippy.css">
-    
-      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/scale.css">
+      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/backdrop.css">
     
       <link rel="stylesheet" href="../../../../assets/document_dates/tippy/shift-away.css">
+    
+      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/scale.css">
     
       <link rel="stylesheet" href="../../../../assets/document_dates/tippy/light.css">
     
       <link rel="stylesheet" href="../../../../assets/document_dates/tippy/material.css">
     
-      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/backdrop.css">
+      <link rel="stylesheet" href="../../../../assets/document_dates/tippy/tippy.css">
     
       <link rel="stylesheet" href="../../../../assets/document_dates/core/core.css">
     
@@ -2668,7 +2668,7 @@
                   
 
 <h1 id="config-file">Config File<a class="headerlink" href="#config-file" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-18'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-18T13:21:34+00:00'>2026-12-18</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-19'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-19T04:17:17+00:00'>2026-12-19</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
 
 <h2 id="webdavtoml-file"><code>webdav.toml</code> file<a class="headerlink" href="#webdavtoml-file" title="Permanent link">&para;</a></h2>
 <h3 id="convert-json-to-toml">Convert <code>.json</code> to <code>.toml</code><a class="headerlink" href="#convert-json-to-toml" title="Permanent link">&para;</a></h3>
@@ -3432,6 +3432,13 @@ templates.</p>
 <td>-</td>
 </tr>
 <tr>
+<td>enable_deflate</td>
+<td>bool</td>
+<td><code>true</code></td>
+<td>v0.5</td>
+<td>-</td>
+</tr>
+<tr>
 <td>level</td>
 <td>DAVCompressLevel</td>
 <td><code>"recommend"</code></td>
@@ -3446,6 +3453,13 @@ templates.</p>
 <td><code>"^application/xml$&amp;#124;^text/"</code></td>
 </tr>
 <tr>
+<td>content_minimum_length</td>
+<td>int</td>
+<td><code>1024</code></td>
+<td>v2.4</td>
+<td><code>4096</code></td>
+</tr>
+<tr>
 <td>worker_count</td>
 <td>int</td>
 <td><code>2</code></td>
@@ -3455,17 +3469,19 @@ templates.</p>
 </tbody>
 </table>
 <p><code>worker_count</code> limits the number of compression jobs running concurrently in the per-event-loop compression worker pool. The default <code>2</code> moves eligible large response compression off the event loop while allowing two responses to compress concurrently. Small responses are still compressed synchronously. Set <code>0</code> to disable worker offload while keeping response compression; set <code>compression.enable</code> to <code>false</code> to disable compression itself. Accepted values are integers from 0 to 64.</p>
+<p><code>content_minimum_length</code> is the minimum known response length in bytes eligible for compression when identity is acceptable. Responses with a known length below this value are sent as identity; equal or larger lengths are eligible. When identity is not acceptable (for example <code>identity;q=0</code>) or the length is unknown, this threshold does not force identity. Media-type rules and compression worker-pool behavior are governed by their own settings. Set it to <code>0</code> to allow every non-empty eligible response; accepted values are integers from 0 upward.</p>
 <p>Values greater than 1 allow different responses to be compressed in parallel, but never compress a single response stream in parallel. Adjust <code>worker_count</code> according to the available CPU cores, leaving headroom for the event loop and other work; a practical starting point is CPU cores minus one. Multi-process or multi-event-loop deployments can create one pool per event loop. The performance benchmark tool uses <code>min(4, CPU cores - 1)</code> as its default when <code>worker_count</code> is not specified explicitly. Without ASGI lifespan state support, compression falls back to synchronous execution.</p>
 <h4 id="compresslevel-object"><code>CompressLevel</code> Object<a class="headerlink" href="#compresslevel-object" title="Permanent link">&para;</a></h4>
 <ul>
 <li>Introduced in 0.5</li>
-<li>Last updated in 1.7</li>
+<li>Last updated in 2.4</li>
 </ul>
 <table>
 <thead>
 <tr>
 <th>DAVCompressLevel</th>
 <th>Gzip Level</th>
+<th>Deflate Level</th>
 <th>Zstd Level</th>
 </tr>
 </thead>
@@ -3474,14 +3490,17 @@ templates.</p>
 <td>fast</td>
 <td>1</td>
 <td>1</td>
+<td>1</td>
 </tr>
 <tr>
 <td>recommend</td>
 <td>4</td>
+<td>zlib default</td>
 <td>3</td>
 </tr>
 <tr>
 <td>best</td>
+<td>9</td>
 <td>9</td>
 <td>19</td>
 </tr>
