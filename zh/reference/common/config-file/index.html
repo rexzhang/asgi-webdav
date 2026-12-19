@@ -1587,6 +1587,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#for-compatibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        for Compatibility
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#for-template-system" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2328,6 +2339,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#for-compatibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        for Compatibility
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#for-template-system" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2668,7 +2690,7 @@
                   
 
 <h1 id="config-file">Config File<a class="headerlink" href="#config-file" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-19'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-19T04:17:17+00:00'>2026-12-19</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-19'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-19T08:32:27+00:00'>2026-12-19</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
 
 <h2 id="webdavtoml-file"><code>webdav.toml</code> file<a class="headerlink" href="#webdavtoml-file" title="Permanent link">&para;</a></h2>
 <h3 id="convert-json-to-toml">Convert <code>.json</code> to <code>.toml</code><a class="headerlink" href="#convert-json-to-toml" title="Permanent link">&para;</a></h3>
@@ -2848,8 +2870,38 @@
 <td><code>str</code></td>
 <td><code>None</code></td>
 </tr>
+<tr>
+<td>compatibility</td>
+<td>response</td>
+<td><code>Compatibility</code></td>
+<td><code>Compatibility()</code></td>
+</tr>
 </tbody>
 </table>
+<h2 id="for-compatibility">for Compatibility<a class="headerlink" href="#for-compatibility" title="Permanent link">&para;</a></h2>
+<p>The <code>compatibility</code> section controls client compatibility formatting.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Use For</th>
+<th>Value Type</th>
+<th>Default Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>creationdate_precision</code></td>
+<td>PROPFIND <code>DAV:creationdate</code></td>
+<td><code>str</code></td>
+<td><code>"microsecond"</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>creationdate_precision</code> accepts <code>microsecond</code>, <code>millisecond</code>, or <code>second</code>. The default <code>microsecond</code> preserves the existing output. <code>millisecond</code> truncates fractional seconds to three digits, and <code>second</code> truncates to whole seconds; both use a <code>Z</code> UTC suffix. Use <code>second</code> for Windows 11 MiniRedir compatibility when it rejects fractional <code>DAV:creationdate</code> values.</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">[compatibility]</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">creationdate_precision</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"second"</span>
+</span></code></pre></div>
 <h2 id="for-template-system">for Template System<a class="headerlink" href="#for-template-system" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Unreleased</li>
@@ -2864,19 +2916,19 @@
 <li>CLI flag: <code>--template-dir</code></li>
 </ul>
 <p>Points to a directory containing template subdirectories. The directory structure must mirror the bundled layout:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>my-templates/
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>  base.html               # optional shared layout
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>  dir_browser/
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    index.html          # override the directory listing page
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>    row_parent.html     # override the parent (..) row
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>    row_directory.html  # override directory rows
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>    row_file.html       # override file rows
-</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>    styles.css          # override CSS (served via /_/static/dir_browser/styles.css)
-</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>  admin/
-</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>    index.html          # override the admin index page
-</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>    logging.html        # override the admin logging page
-</span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>  error/
-</span><span id="__span-3-13"><a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>    401.html            # override the 401 error page
+<div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>my-templates/
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>  base.html               # optional shared layout
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>  dir_browser/
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    index.html          # override the directory listing page
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    row_parent.html     # override the parent (..) row
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    row_directory.html  # override directory rows
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    row_file.html       # override file rows
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    styles.css          # override CSS (served via /_/static/dir_browser/styles.css)
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>  admin/
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>    index.html          # override the admin index page
+</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>    logging.html        # override the admin logging page
+</span><span id="__span-4-12"><a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>  error/
+</span><span id="__span-4-13"><a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>    401.html            # override the 401 error page
 </span></code></pre></div>
 <p>Only the files you place in your custom directory will override the bundled defaults. Missing files fall back to the bundled versions. This allows partial customisation — for example, overriding only <code>error/401.html</code> while keeping all other templates as bundled.</p>
 <p>An empty or whitespace-only <code>template_dir</code> is treated as not set. This also
