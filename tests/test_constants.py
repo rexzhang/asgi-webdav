@@ -3,8 +3,12 @@ from zoneinfo import ZoneInfo
 import pytest
 from icecream import ic
 
-from asgi_webdav.constants import DAVPath, DAVTime
+from asgi_webdav.constants import DAVCreationDatePrecision, DAVPath, DAVTime
 from asgi_webdav.exceptions import DAVCodingError
+
+CREATIONDATE_TIMESTAMP = 1_767_225_600.879222
+CREATIONDATE_TRUNCATE_TIMESTAMP = 1_767_225_600.999999
+CREATIONDATE_WHOLE_SECOND_TIMESTAMP = 1_767_225_600.0
 
 
 def test_DAVPath_basic() -> None:
@@ -167,6 +171,60 @@ def test_DAVTime() -> None:
     assert dt.w3c == "1970-01-01 00:00:00+00:00"
     assert dt.http_date == "Thu, 01 Jan 1970 00:00:00 GMT"
     assert dt.display(timezone_shanghai) == "1970-01-01 08:00:00+08:00"
+
+
+def test_DAVTime_format_iso_8601() -> None:
+    dt = DAVTime(CREATIONDATE_TIMESTAMP)
+
+    assert (
+        dt.format_iso_8601(DAVCreationDatePrecision.MICROSECOND)
+        == "2026-01-01T00:00:00.879222+00:00"
+    )
+    assert (
+        dt.format_iso_8601(DAVCreationDatePrecision.MILLISECOND)
+        == "2026-01-01T00:00:00.879Z"
+    )
+    assert dt.format_iso_8601(DAVCreationDatePrecision.SECOND) == "2026-01-01T00:00:00Z"
+
+
+def test_DAVTime_format_iso_8601_truncates_and_pads() -> None:
+    truncated = DAVTime(CREATIONDATE_TRUNCATE_TIMESTAMP)
+    assert (
+        truncated.format_iso_8601(DAVCreationDatePrecision.MILLISECOND)
+        == "2026-01-01T00:00:00.999Z"
+    )
+    assert (
+        truncated.format_iso_8601(DAVCreationDatePrecision.SECOND)
+        == "2026-01-01T00:00:00Z"
+    )
+
+    whole_second = DAVTime(CREATIONDATE_WHOLE_SECOND_TIMESTAMP)
+    assert (
+        whole_second.format_iso_8601(DAVCreationDatePrecision.MICROSECOND)
+        == "2026-01-01T00:00:00+00:00"
+    )
+    assert (
+        whole_second.format_iso_8601(DAVCreationDatePrecision.MILLISECOND)
+        == "2026-01-01T00:00:00.000Z"
+    )
+    assert (
+        whole_second.format_iso_8601(DAVCreationDatePrecision.SECOND)
+        == "2026-01-01T00:00:00Z"
+    )
+
+
+def test_DAVTime_format_iso_8601_keeps_default_cache() -> None:
+    dt = DAVTime(CREATIONDATE_TIMESTAMP)
+    default_value = dt.iso_8601
+
+    assert dt.format_iso_8601(DAVCreationDatePrecision.SECOND) == "2026-01-01T00:00:00Z"
+    assert dt.iso_8601 == default_value
+
+
+def test_DAVTime_format_iso_8601_invalid_precision() -> None:
+    dt = DAVTime(CREATIONDATE_TIMESTAMP)
+    with pytest.raises(ValueError):
+        dt.format_iso_8601("invalid")  # type: ignore[arg-type]
 
 
 def test_DAVTime_from_milliseconds() -> None:

@@ -9,6 +9,9 @@
 - WebDAV support:
     - feat(compression): negotiate and stream compressed responses
         - gzip/deflate/zstd selection from multi-value Accept-Encoding with q-values, Vary, weak ETags, 406 handling, and 206/416/no-body/HEAD hard bypasses
+    - feat(config): add compatibility.creationdate_precision setting
+        - Control PROPFIND DAV:creationdate formatting with microsecond, millisecond, and second precision
+        - Preserve default output; second truncates fractional seconds and uses Z for Windows 11 MiniRedir compatibility
 - Performance:
     - perf(compression): stream gzip and offload bounded large-response compression
         - zlib streaming with aggregated ASGI body writes; per-loop worker pools controlled by compression.worker_count (default 2, range 0..64), with sync fallback when lifespan state is unavailable

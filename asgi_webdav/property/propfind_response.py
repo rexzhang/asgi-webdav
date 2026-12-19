@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from logging import getLogger
 from xml.sax.saxutils import escape, quoteattr
 
-from asgi_webdav.constants import DAVLockObj
-from asgi_webdav.property.common import DAVProperty
+from asgi_webdav.constants import DAVCreationDatePrecision, DAVLockObj
+from asgi_webdav.property.common import DAVProperty, DAVPropertyBasicData
 
 logger = getLogger(__name__)
 
@@ -79,9 +79,39 @@ def _render_lock_discovery(lock_obj: DAVLockObj) -> str:
     )
 
 
+PropfindBasicDataGenerator = Callable[[DAVPropertyBasicData], dict[str, str | int]]
+
+
+def _make_basic_data_generator(
+    precision: DAVCreationDatePrecision,
+) -> PropfindBasicDataGenerator:
+    def generate(basic_data: DAVPropertyBasicData) -> dict[str, str | int]:
+        data = basic_data.as_dict()
+        data["creationdate"] = basic_data.creation_date.format_iso_8601(precision)
+        return data
+
+    return generate
+
+
+# None selects the default path, which calls DAVPropertyBasicData.as_dict()
+# directly without a per-entry generator call.
+PROPFIND_BASIC_DATA_GENERATORS: dict[
+    DAVCreationDatePrecision, PropfindBasicDataGenerator | None
+] = {
+    DAVCreationDatePrecision.MICROSECOND: None,
+    DAVCreationDatePrecision.MILLISECOND: _make_basic_data_generator(
+        DAVCreationDatePrecision.MILLISECOND
+    ),
+    DAVCreationDatePrecision.SECOND: _make_basic_data_generator(
+        DAVCreationDatePrecision.SECOND
+    ),
+}
+
+
 def render_propfind_multistatus(
     entries: Sequence[PropfindEntry],
     basic_keys: Collection[str] | None,
+    basic_data_generator: PropfindBasicDataGenerator | None = None,
 ) -> bytes:
     """Render a PROPFIND 207 multistatus body.
 
@@ -103,7 +133,10 @@ def render_propfind_multistatus(
         parts.append(urllib.parse.quote(dav_property.href_path.raw, encoding="utf-8"))
         parts.append("</D:href><D:propstat><D:prop>")
 
-        basic_data = dav_property.basic_data.as_dict()
+        if basic_data_generator is None:
+            basic_data = dav_property.basic_data.as_dict()
+        else:
+            basic_data = basic_data_generator(dav_property.basic_data)
         for k, v in basic_data.items():
             if basic_keys is not None and k not in basic_keys:
                 continue

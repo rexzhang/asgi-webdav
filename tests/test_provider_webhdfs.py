@@ -11,6 +11,7 @@ import pytest
 
 from asgi_webdav.config import Config
 from asgi_webdav.constants import (
+    DAVCreationDatePrecision,
     DAVDepth,
     DAVPath,
     DAVRangeType,
@@ -51,6 +52,7 @@ def mock_provider(mock_config: MagicMock) -> WebHDFSProvider:
 def mock_config() -> MagicMock:
     mock = MagicMock()
     mock.guess_type_extension.enable = False
+    mock.compatibility.creationdate_precision = DAVCreationDatePrecision.MICROSECOND
     return mock
 
 

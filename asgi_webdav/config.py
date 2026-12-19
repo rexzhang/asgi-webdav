@@ -25,6 +25,7 @@ from asgi_webdav.constants import (
     DEFAULT_USERNAME_ANONYMOUS,
     AppEntryParameters,
     DAVCompressLevel,
+    DAVCreationDatePrecision,
     LoggingLevel,
 )
 
@@ -189,6 +190,13 @@ class Logging:
 
 
 @dataclass
+class Compatibility:
+    creationdate_precision: DAVCreationDatePrecision = (
+        DAVCreationDatePrecision.MICROSECOND
+    )
+
+
+@dataclass
 class Config(JSONWizard):
     # auth
     account_mapping: list[User] = field(default_factory=list)
@@ -218,6 +226,8 @@ class Config(JSONWizard):
     # other
     logging: Logging = field(default_factory=Logging)
     sentry_dsn: str | None = None
+
+    compatibility: Compatibility = field(default_factory=Compatibility)
 
     def _update_from_env_config(self, env_config: EnvConfig) -> None:
         # account_mapping

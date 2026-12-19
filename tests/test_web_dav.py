@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
+from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -10,6 +11,7 @@ from pytest_mock import MockerFixture
 
 from asgi_webdav.config import Provider, generate_config_from_dict
 from asgi_webdav.constants import (
+    DAVCreationDatePrecision,
     DAVPath,
     DAVRangeType,
     DAVResponseContentRange,
@@ -87,6 +89,7 @@ def get_dav_app(
     provider_mapping: list[dict[str, str]] | None = None,
     permissions: list[str] | None = None,
     account_mapping: list[dict[str, Any]] | None = None,
+    compatibility: dict[str, str] | None = None,
 ) -> DAVApp:
     if account_mapping is None:
         account_mapping = [
@@ -105,6 +108,8 @@ def get_dav_app(
             else [{"prefix": "/", "uri": "memory:///"}]
         ),
     }
+    if compatibility is not None:
+        config_object["compatibility"] = compatibility
     return DAVApp(generate_config_from_dict(config_object))
 
 
@@ -126,6 +131,17 @@ async def get_response_content(response: DAVResponse) -> bytes:
         content += data
 
     return content
+
+
+def find_propfind_property(root: ElementTree.Element, href: str, prop_name: str) -> str:
+    for dav_response in root.findall("{DAV:}response"):
+        if dav_response.findtext("{DAV:}href") == href:
+            value = dav_response.findtext(
+                f"{{DAV:}}propstat/{{DAV:}}prop/{{DAV:}}{prop_name}"
+            )
+            assert value is not None
+            return value
+    raise AssertionError(f"missing PROPFIND response href: {href}")
 
 
 def test_match_provider_class() -> None:
@@ -363,6 +379,51 @@ async def test_do_propfind_depth0_207() -> None:
     assert response.status == 207
     assert response.headers[b"Content-Type"] == b"application/xml"
     assert b"<D:href>/</D:href>" in await get_response_content(response)
+
+
+async def test_do_propfind_creationdate_precision_and_last_modified() -> None:
+    default_app = get_dav_app()
+    second_app = get_dav_app(
+        compatibility={"creationdate_precision": DAVCreationDatePrecision.SECOND.value}
+    )
+
+    for dav_app in (default_app, second_app):
+        response = await handle_request(dav_app, "PUT", "/file", data=b"12345")
+        assert response.status == 201
+
+    default_response = await handle_request(
+        default_app, "PROPFIND", "/", headers={"depth": "1"}
+    )
+    second_response = await handle_request(
+        second_app, "PROPFIND", "/", headers={"depth": "1"}
+    )
+    assert default_response.status == 207
+    assert second_response.status == 207
+
+    default_root = ElementTree.fromstring(await get_response_content(default_response))
+    second_root = ElementTree.fromstring(await get_response_content(second_response))
+
+    default_creationdate = find_propfind_property(default_root, "/file", "creationdate")
+    second_creationdate = find_propfind_property(second_root, "/file", "creationdate")
+    second_getlastmodified = find_propfind_property(
+        second_root, "/file", "getlastmodified"
+    )
+
+    assert default_creationdate.endswith("+00:00")
+    assert second_creationdate.endswith("Z")
+    assert "." not in second_creationdate
+
+    get_response = await handle_request(second_app, "GET", "/file")
+    head_response = await handle_request(second_app, "HEAD", "/file")
+    assert get_response.status == 200
+    assert head_response.status == 200
+    assert (
+        get_response.headers[b"Last-Modified"].decode("utf-8") == second_getlastmodified
+    )
+    assert (
+        head_response.headers[b"Last-Modified"]
+        == get_response.headers[b"Last-Modified"]
+    )
 
 
 async def test_do_propfind_depth1_child_merge_and_hide() -> None:

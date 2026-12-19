@@ -113,6 +113,22 @@ root object
 | template_failure_policy  | response | `str`                   | `"fallback"`              |
 | logging                  | other    | `Logging`               | `"Logging()"`             |
 | sentry_dsn               | other    | `str`                   | `None`                    |
+| compatibility            | response | `Compatibility`         | `Compatibility()`         |
+
+## for Compatibility
+
+The `compatibility` section controls client compatibility formatting.
+
+| Key | Use For | Value Type | Default Value |
+| --- | --- | --- | --- |
+| `creationdate_precision` | PROPFIND `DAV:creationdate` | `str` | `"microsecond"` |
+
+`creationdate_precision` accepts `microsecond`, `millisecond`, or `second`. The default `microsecond` preserves the existing output. `millisecond` truncates fractional seconds to three digits, and `second` truncates to whole seconds; both use a `Z` UTC suffix. Use `second` for Windows 11 MiniRedir compatibility when it rejects fractional `DAV:creationdate` values.
+
+```toml
+[compatibility]
+creationdate_precision = "second"
+```
 
 ## for Template System
 

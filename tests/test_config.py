@@ -1,4 +1,10 @@
+from pathlib import Path
+
+import pytest
+from dataclass_wizard.errors import ParseError
+
 from asgi_webdav.config import (
+    Compatibility,
     Config,
     EnvConfig,
     Provider,
@@ -14,6 +20,7 @@ from asgi_webdav.constants import (
     DEFAULT_PERMISSIONS,
     DEFAULT_USERNAME_ANONYMOUS,
     AppEntryParameters,
+    DAVCreationDatePrecision,
     LoggingLevel,
 )
 
@@ -55,6 +62,10 @@ def test_defalut_config() -> None:
     )
     assert config.template_dir is None
     assert config.template_failure_policy == "fallback"
+    assert (
+        config.compatibility.creationdate_precision
+        == DAVCreationDatePrecision.MICROSECOND
+    )
 
 
 def test_generate_config_from_dict() -> None:
@@ -105,6 +116,71 @@ def test_generate_config_from_dict_compression_legacy_default() -> None:
     assert config.compression.level.value == "fast"
     assert config.compression.content_minimum_length == (
         DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
+    )
+
+
+def test_generate_config_from_dict_compatibility() -> None:
+    for precision in DAVCreationDatePrecision:
+        config = generate_config_from_dict(
+            {"compatibility": {"creationdate_precision": precision.value}}
+        )
+        assert config.compatibility.creationdate_precision is precision
+
+
+def test_generate_config_from_dict_compatibility_invalid() -> None:
+    with pytest.raises(ParseError):
+        generate_config_from_dict(
+            {"compatibility": {"creationdate_precision": "invalid"}}
+        )
+
+
+def test_generate_config_from_file_compatibility(tmp_path: Path) -> None:
+    path = tmp_path / "compatibility.toml"
+    path.write_text(
+        "[compatibility]\n"
+        f'creationdate_precision = "{DAVCreationDatePrecision.SECOND.value}"\n',
+        encoding="utf-8",
+    )
+
+    config = generate_config_from_file(path)
+    assert config is not None
+    assert (
+        config.compatibility.creationdate_precision is DAVCreationDatePrecision.SECOND
+    )
+
+
+def test_config_positional_compatibility() -> None:
+    defaults = Config()
+    positional_defaults = (
+        defaults.account_mapping,
+        defaults.anonymous,
+        defaults.http_basic_auth,
+        defaults.http_digest_auth,
+        defaults.provider_mapping,
+        defaults.hide_file_in_dir,
+        defaults.guess_type_extension,
+        defaults.text_file_charset_detect,
+        defaults.compression,
+        defaults.cors,
+        defaults.enable_dir_browser,
+        defaults.template_dir,
+        defaults.template_failure_policy,
+        defaults.logging,
+        defaults.sentry_dsn,
+    )
+
+    config = Config(*positional_defaults)
+    assert (
+        config.compatibility.creationdate_precision
+        is DAVCreationDatePrecision.MICROSECOND
+    )
+
+    config = Config(
+        *positional_defaults,
+        Compatibility(creationdate_precision=DAVCreationDatePrecision.SECOND),
+    )
+    assert (
+        config.compatibility.creationdate_precision is DAVCreationDatePrecision.SECOND
     )
 
 

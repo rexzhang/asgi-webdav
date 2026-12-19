@@ -49,3 +49,7 @@ enable_zstd = true
 
 [cors]
 enable = true
+
+# Optional: control PROPFIND DAV:creationdate formatting for legacy clients
+# [compatibility]
+# creationdate_precision = "second"

@@ -9,6 +9,7 @@ from pytest_mock import MockerFixture
 
 from asgi_webdav.config import Config
 from asgi_webdav.constants import (
+    DAVCreationDatePrecision,
     DAVLockScope,
     DAVPath,
     DAVRangeType,
@@ -34,6 +35,7 @@ from .kits.lock import (
 )
 
 DEFAULT_PREFIX = DAVPath("/prefix")
+CREATIONDATE_TIMESTAMP = 1_767_225_600.879222
 
 
 @pytest.fixture
@@ -962,6 +964,54 @@ async def test_create_propfind_response(dav_provider: DAVProvider) -> None:
     )
     assert b"200 OK" in result
     assert b"<D:getetag>" not in result
+
+
+@pytest.mark.asyncio
+async def test_create_propfind_response_creationdate_precision_binding() -> None:
+    config = Config()
+    config.compatibility.creationdate_precision = DAVCreationDatePrecision.SECOND
+    provider = DAVProvider(
+        config=config,
+        prefix=DEFAULT_PREFIX,
+        uri="",
+        home_dir=False,
+        read_only=False,
+        ignore_property_extra=False,
+    )
+
+    path = DEFAULT_PREFIX.add_child("entry.txt")
+    request = create_dav_request_object(method="PROPFIND", path=path.raw)
+    request.propfind_fetch_all_property = True
+
+    fixed_time = DAVTime(CREATIONDATE_TIMESTAMP)
+    dav_property = DAVProperty(
+        href_path=path,
+        is_collection=False,
+        basic_data=DAVPropertyBasicData(
+            is_collection=False,
+            display_name="entry.txt",
+            creation_date=fixed_time,
+            last_modified=fixed_time,
+        ),
+        extra_data={},
+        extra_not_found=[],
+    )
+
+    result = await provider.create_propfind_response(request, {path: dav_property})
+    assert b"<D:creationdate>2026-01-01T00:00:00Z</D:creationdate>" in result
+    assert (
+        b"<D:getlastmodified>Thu, 01 Jan 2026 00:00:00 GMT</D:getlastmodified>"
+        in result
+    )
+
+    config.compatibility.creationdate_precision = DAVCreationDatePrecision.MILLISECOND
+    result_after_config_change = await provider.create_propfind_response(
+        request, {path: dav_property}
+    )
+    assert (
+        b"<D:creationdate>2026-01-01T00:00:00Z</D:creationdate>"
+        in result_after_config_change
+    )
 
 
 # ---- RFC 4918 9.2 PROPPATCH ----

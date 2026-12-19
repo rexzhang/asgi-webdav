@@ -12,6 +12,7 @@ import pytest
 
 from asgi_webdav.constants import (
     DAV_PROPERTY_BASIC_KEYS,
+    DAVCreationDatePrecision,
     DAVDepth,
     DAVLockObj,
     DAVLockScope,
@@ -25,6 +26,7 @@ from asgi_webdav.property import (
     PropfindEntry,
     render_propfind_multistatus,
 )
+from asgi_webdav.property.propfind_response import PROPFIND_BASIC_DATA_GENERATORS
 
 FIXED_TIME = DAVTime(1_767225600.0)
 FIXED_TOKEN = UUID("01234567-89ab-cdef-0123-456789abcdef")
@@ -33,6 +35,9 @@ XML_DECLARATION = b'<?xml version="1.0" encoding="utf-8"?>'
 ETAG_EMPTY = 'W/"c2e6218f73b4172a22dab933c2e65f75"'
 # generate_etag(4096, 1767225600.0)
 ETAG_4096 = 'W/"a3564135255a2171c9f13dcbaf4787ca"'
+
+
+FIXED_TIME_WITH_MICROSECONDS = DAVTime(1_767_225_600.879222)
 
 
 def _make_entry(
@@ -45,6 +50,7 @@ def _make_entry(
     extra_data: dict[DAVPropertyIdentity, str] | None = None,
     extra_not_found: list[DAVPropertyIdentity] | None = None,
     lock_obj: DAVLockObj | None = None,
+    creation_date: DAVTime | None = None,
 ) -> PropfindEntry:
     dav_property = DAVProperty(
         href_path=DAVPath(href),
@@ -52,7 +58,7 @@ def _make_entry(
         basic_data=DAVPropertyBasicData(
             is_collection=is_collection,
             display_name=display_name if display_name is not None else "name",
-            creation_date=FIXED_TIME,
+            creation_date=creation_date if creation_date is not None else FIXED_TIME,
             last_modified=FIXED_TIME,
             content_type=content_type if content_type is not None else "",
             content_length=content_length,
@@ -107,6 +113,47 @@ def test_render_file_allprop_exact_bytes() -> None:
         + b"</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat>"
         + b"</D:response></D:multistatus>"
     )
+    _parse(result)
+
+
+@pytest.mark.parametrize(
+    ("precision", "expected_creationdate"),
+    [
+        (
+            DAVCreationDatePrecision.MICROSECOND,
+            b"<D:creationdate>2026-01-01T00:00:00.879222+00:00</D:creationdate>",
+        ),
+        (
+            DAVCreationDatePrecision.MILLISECOND,
+            b"<D:creationdate>2026-01-01T00:00:00.879Z</D:creationdate>",
+        ),
+        (
+            DAVCreationDatePrecision.SECOND,
+            b"<D:creationdate>2026-01-01T00:00:00Z</D:creationdate>",
+        ),
+    ],
+)
+def test_render_creationdate_precision(
+    precision: DAVCreationDatePrecision, expected_creationdate: bytes
+) -> None:
+    entry = _make_entry(
+        "/fs/entry-0001.txt",
+        display_name="entry-0001.txt",
+        content_length=4096,
+        creation_date=FIXED_TIME_WITH_MICROSECONDS,
+    )
+
+    result = render_propfind_multistatus(
+        [entry], None, PROPFIND_BASIC_DATA_GENERATORS[precision]
+    )
+
+    assert expected_creationdate in result
+    assert (
+        b"<D:getlastmodified>Thu, 01 Jan 2026 00:00:00 GMT</D:getlastmodified>"
+        in result
+    )
+    assert b"<D:displayname>entry-0001.txt</D:displayname>" in result
+    assert b"<D:getcontentlength>4096</D:getcontentlength>" in result
     _parse(result)
 
 

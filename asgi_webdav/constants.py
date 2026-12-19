@@ -352,6 +352,12 @@ class DAVDepth(Enum):
     INFINITY = "infinity"
 
 
+class DAVCreationDatePrecision(StrEnum):
+    MICROSECOND = "microsecond"
+    MILLISECOND = "millisecond"
+    SECOND = "second"
+
+
 class DAVTime:
     data: datetime
     timestamp: float
@@ -404,6 +410,20 @@ class DAVTime:
         #    HH:MM format, and this timestamp uses the closest representable UTC
         #    offset.
         return self.data.isoformat()
+
+    def format_iso_8601(self, precision: DAVCreationDatePrecision) -> str:
+        match precision:
+            case DAVCreationDatePrecision.MICROSECOND:
+                return self.iso_8601
+            case DAVCreationDatePrecision.MILLISECOND:
+                timespec = "milliseconds"
+            case DAVCreationDatePrecision.SECOND:
+                timespec = "seconds"
+            case _:
+                raise ValueError(f"Unsupported creationdate precision: {precision}")
+
+        formatted = self.data.isoformat(timespec=timespec)
+        return f"{formatted.removesuffix('+00:00')}Z"
 
     @cached_property
     def w3c(self) -> str:

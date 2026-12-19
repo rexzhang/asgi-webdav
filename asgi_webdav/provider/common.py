@@ -27,6 +27,7 @@ from asgi_webdav.helpers import get_xml_from_dict, receive_all_data_in_one_call
 from asgi_webdav.lock import DAVLockKeeper
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
 from asgi_webdav.property.propfind_response import (
+    PROPFIND_BASIC_DATA_GENERATORS,
     PropfindEntry,
     render_propfind_multistatus,
 )
@@ -123,6 +124,9 @@ class DAVProvider:
         ignore_property_extra: bool,
     ):
         self.config = config
+        self._propfind_basic_data_generator = PROPFIND_BASIC_DATA_GENERATORS[
+            config.compatibility.creationdate_precision
+        ]
 
         self.prefix = prefix
         self.uri = uri
@@ -457,7 +461,11 @@ class DAVProvider:
         basic_keys: Collection[str] | None = (
             None if request.propfind_fetch_all_property else request.propfind_basic_keys
         )
-        return render_propfind_multistatus(entries, basic_keys)
+        return render_propfind_multistatus(
+            entries,
+            basic_keys,
+            self._propfind_basic_data_generator,
+        )
 
     """
     https://tools.ietf.org/html/rfc4918#page-44
