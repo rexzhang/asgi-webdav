@@ -156,9 +156,9 @@ def write_bench_summary(run_dir: Path, samples: list[BenchSample]) -> None:
     )
     lines = [
         "| interpreter | variant | workload | c | median rps | p99 ms | "
-        "first byte ms | first body ms | decodable ms | mismatches | "
-        "server cpu/sample | errors | unstable |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
+        "first byte ms | first body ms | decodable ms | compression ratio | "
+        "mismatches | server cpu/sample | errors | unstable |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for sample in sorted(samples, key=lambda s: s.key):
         lines.append(
@@ -168,6 +168,7 @@ def write_bench_summary(run_dir: Path, samples: list[BenchSample]) -> None:
             f"| {_fmt_optional(sample.first_byte_ms_p50, 2)} "
             f"| {_fmt_optional(sample.first_body_ms_p50, 2)} "
             f"| {_fmt_optional(sample.decodable_ms_p50, 2)} "
+            f"| {_fmt_optional(sample.compression_ratio, 3)} "
             f"| {sample.mismatches} | {sample.server_cpu_s:.3f} s "
             f"| {sample.errors} | {'yes' if sample.unstable else ''} |"
         )

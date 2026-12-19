@@ -39,7 +39,7 @@
 # 前置检查（解释器矩阵 / oha / lima / Tachyon 权限）
 .venv/bin/python -m tools.perf preflight
 
-# 生成固定数据（含 4k/64m 文本、HTML 与不可压缩样本；按清单补齐缺失文件）
+# 生成固定数据（含 4k/64m 文本、HTML/JSON、阈值边界样本与不可压缩样本；按清单补齐缺失文件）
 .venv/bin/python -m tools.perf fixtures
 
 # 兼容性：pytest 全套 + 冒烟负载 + 环境采集
@@ -176,9 +176,10 @@ macOS 上 brew 无 FT 构建，FT 腿只在 lima VM 内检查。
 FT 压缩卸载/并行优化验证要点：
 
 - `compression.worker_count` 默认 `2`，把大响应压缩移出事件循环并允许不同响应并行压缩；`0` 表示事件循环同步压缩，`1` 只卸载不并行，`2` 及以上允许并发压缩任务。用户可按可用 CPU 核数调整（建议为事件循环和其他工作预留余量，可参考 `CPU 核数 - 1`）。性能测试未显式指定 `--compression-worker-count` 时统一按 `min(4, CPU 核数 - 1)` 计算：host 取宿主核数，VM 取 guest 核数。单并发只验证压缩通路，不能验证跨响应并行。
-- `vm bench` 支持 `-w/--workload`、`-c/--concurrency` 与 `--compression-worker-count` 选择专项矩阵；`-w`/`-c` 会覆盖 `--quick` 默认，且并发必须为正整数。
+- `vm bench` 支持 `-w/--workload`、`-c/--concurrency` 与 `--compression-worker-count` 选择专项矩阵；`-w`/`-c` 会覆盖 `--quick` 默认，且并发必须为正整数。非 quick 调优可用 `--duration`、`--repeats`、`--warmup` 显式覆盖时长、重复次数和预热次数；与 `--quick` 同时传入时按用法错误拒绝。
+- 压缩参数调优实验用 `--compression-level`（`fast`/`recommend`/`best`）与 `--compression-min-length`（映射到 `content_minimum_length`，非负整数）记录每次 run 的生效参数到 `matrix.json` 与 `config-*.toml`。三种编码（gzip/deflate/zstd）的专项 workload 均可显式选择；`get-*-threshold` workload 不固定预期编码，用于阈值扫描时同时覆盖压缩与 identity 响应。固定边界由 `get-512b-text-identity`（默认 1024 B 下预期 identity）、`get-512b-text-forced-{gzip,deflate,zstd}`（`identity;q=0` 强制压缩）与 `get-1k-text-{gzip,deflate,zstd}`（1024 B 等阈值压缩）确认；`get-1m-incompressible-{gzip,deflate,zstd}-stream` 与 `get-1m-incompressible-identity` 用于低收益对照。调优时显式固定 `--compression-worker-count 2`，每档使用独立 `--run-dir`，默认不保存基线；VM 同步实验代码用 `vm sync-repo --tracked-only`，只归档当前跟踪文件并排除私有路径。
 - 并发压缩对照应使用持续负载 `get-64m-text-gzip-stream`，配合 `propfind-1-1000-gzip`（PROPFIND 返回 207）与 `get-4k-text-gzip`（小响应对照）。每档使用独立 `--run-dir`，串行执行并分别检查 `py315-lima`（GIL）与 `py315t-lima`（FT）两条 VM 腿；zlib 在 GIL 构建下也会释放 GIL，因此应比较两腿随 `worker_count` 变化的增量，而不是只看 GIL 与 FT 的绝对值。专项矩阵默认不自动保存基线，需要保存时加 `--save-baseline`。
-- 结果中 `errors` 与 `mismatches` 必须为 0；`vm bench` 任一不满足会以非零退出。run 目录内 `bench/<label>/matrix.json` 记录生效参数与 `generated_at`（生成时间），`bench/<label>/config-*.toml` 保存本次服务器配置，用于核对。`errors`/`mismatches` 是全部有效 repeats 的总数，`requests` 与延迟取代表性的中位吞吐 repeat，不能用两者相除计算错误率；`server_cpu_s` 是平均每轮 CPU，换算 CPU/请求时使用代表轮 `requests` 并标注为近似值。
+- 结果中 `errors` 与 `mismatches` 必须为 0；`vm bench` 任一不满足会以非零退出。run 目录内 `bench/<label>/matrix.json` 记录生效参数（含 `compression_level`、`compression_min_length`）与 `generated_at`（生成时间），`bench/<label>/config-*.toml` 保存本次服务器配置，用于核对。`errors`/`mismatches` 是全部有效 repeats 的总数，`requests` 与延迟取代表性的中位吞吐 repeat，不能用两者相除计算错误率；`server_cpu_s` 是平均每轮 CPU，换算 CPU/请求时使用代表轮 `requests` 并标注为近似值。
 
 ```bash
 # 示例：GIL/FT 两腿在 VM 内分别跑 worker_count=0/1/2（每档独立 run-dir，严格串行）
@@ -271,7 +272,7 @@ releases html 的图文由 `render_release_metric_svgs`（每解释器×变体�
 
 ## 9. 指标与解读口径
 
-- 指标：RPS（吞吐）、p99 延迟、cpu_per_req（服务器每请求 CPU 秒，由 `ps` 读取子进程 CPU 时间差得出）；driver 另记录 first_byte_ms、first_body_ms、decodable_ms 与 mismatches。无成功样本、无响应体或解码器不可用时对应指标为 null，摘要与 compare 显示 n/a。
+- 指标：RPS（吞吐）、p99 延迟、cpu_per_req（服务器每请求 CPU 秒，由 `ps` 读取子进程 CPU 时间差得出）；driver 另记录 first_byte_ms、first_body_ms、decodable_ms、mismatches、bytes_read 与 uncompressed_bytes，并根据 `X-Uncompressed-Content-Length`（identity 响应以响应体字节计）算出 `compression_ratio`；无成功样本、无响应体、未知未压缩长度或解码器不可用时对应指标为 null，摘要与 compare 显示 n/a；`compare --metric compression_ratio` 可用于压缩率对比。
 - 统计：每个组合先跑 1 次预热（丢弃），再跑 N 次重复（默认 5），取 median；MAD/median > 5% 在 summary 标记 `unstable`；组合之间强制 cooldown（默认 2s）。
 - 解读规则：
     - 以 median 为准；`unstable` 标记的样本不要用来下结论（增大 repeat 重测）。

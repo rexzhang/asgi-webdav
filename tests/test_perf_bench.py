@@ -12,7 +12,9 @@ from click.testing import CliRunner
 
 from asgi_webdav.constants import (
     COMPRESSION_WORKER_COUNT_MAX,
+    DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
     DEFAULT_COMPRESSION_WORKER_COUNT,
+    DAVCompressLevel,
 )
 from tools.common.error import ToolError
 from tools.perf import baseline as baseline_module
@@ -27,9 +29,11 @@ from tools.perf.bench import (
 )
 from tools.perf.config_gen import (
     PERF_COMPRESSION_WORKER_COUNT_CAP,
+    CompressionOptions,
     build_config_dict,
     config_to_toml,
     perf_compression_worker_count,
+    resolve_compression_options,
     resolve_compression_worker_count,
     validate_compression_worker_count,
 )
@@ -116,6 +120,8 @@ def _raw(
     first_byte: float = 1.5,
     errors: int = 0,
     mismatches: int = 0,
+    bytes_read: int | None = None,
+    uncompressed_bytes: int | None = None,
 ) -> dict[str, Any]:
     return {
         "rps": rps,
@@ -131,6 +137,8 @@ def _raw(
         "decodable_ms_p50": None,
         "decodable_ms_p99": None,
         "mismatches": mismatches,
+        "bytes_read": bytes_read,
+        "uncompressed_bytes": uncompressed_bytes,
     }
 
 
@@ -187,6 +195,30 @@ def test_compression_workload_contracts() -> None:
     assert stream.expected_status == 200
     assert stream.expected_content_encoding == "gzip"
     assert stream.driver_only is True
+    for encoding in ("gzip", "deflate", "zstd"):
+        assert (
+            WORKLOAD_TABLE[f"get-4k-text-{encoding}"].expected_content_encoding
+            == encoding
+        )
+        assert WORKLOAD_TABLE[f"get-512b-text-{encoding}"].path == "/fs/512b.txt"
+        assert WORKLOAD_TABLE[f"get-4k-json-{encoding}"].path == "/fs/4k.json"
+        forced = WORKLOAD_TABLE[f"get-512b-text-forced-{encoding}"]
+        assert forced.accept_encoding == f"{encoding}, identity;q=0"
+        assert forced.expected_content_encoding == encoding
+        assert WORKLOAD_TABLE[
+            f"get-1m-incompressible-{encoding}-stream"
+        ].count_mode is (None)
+        threshold = WORKLOAD_TABLE[f"get-2k-text-{encoding}-threshold"]
+        assert threshold.expected_content_encoding is None
+        assert threshold.driver_only is True
+    boundary_identity = WORKLOAD_TABLE["get-512b-text-identity"]
+    assert boundary_identity.expected_content_encoding == "identity"
+    assert boundary_identity.accept_encoding == "gzip"
+    incompressible_identity = WORKLOAD_TABLE["get-1m-incompressible-identity"]
+    assert incompressible_identity.count_mode is None
+    assert incompressible_identity.expected_content_encoding == "identity"
+    assert WORKLOAD_TABLE["propfind-1-1000-deflate"].expected_status == 207
+    assert WORKLOAD_TABLE["propfind-1-1000-zstd"].expected_content_encoding == "zstd"
 
 
 def test_driver_only_forces_driver_and_records_actual_loadgen(
@@ -258,6 +290,40 @@ def test_validate_compression_worker_count_accepts_boundaries() -> None:
         validate_compression_worker_count(value)
 
 
+def test_compression_options_config_and_validation() -> None:
+    default = build_config_dict("base", cpu_count=5)
+    assert default["compression"]["level"] == DAVCompressLevel.RECOMMEND.value
+    assert (
+        default["compression"]["content_minimum_length"]
+        == DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
+    )
+    default_toml = config_to_toml(default)
+    assert f'level = "{DAVCompressLevel.RECOMMEND.value}"' in default_toml
+    assert (
+        f"content_minimum_length = {DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH}"
+        in default_toml
+    )
+
+    options = resolve_compression_options(level="best", content_minimum_length=4096)
+    assert options == CompressionOptions(
+        level=DAVCompressLevel.BEST, content_minimum_length=4096
+    )
+    custom = build_config_dict("base", compression_options=options, cpu_count=5)
+    assert custom["compression"]["level"] == DAVCompressLevel.BEST.value
+    assert custom["compression"]["content_minimum_length"] == 4096
+    custom_toml = config_to_toml(custom)
+    assert 'level = "best"' in custom_toml
+    assert "content_minimum_length = 4096" in custom_toml
+
+    for invalid in (-1, 1.5, "1024", True):
+        with pytest.raises(ValueError):
+            CompressionOptions(content_minimum_length=invalid)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        CompressionOptions(level="unknown")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        resolve_compression_options(level="unknown")
+
+
 def test_resolve_workloads_and_concurrencies_rules() -> None:
     quick = resolve_workloads((), quick=True)
     assert [workload.name for workload in quick] == ["get-4k", "propfind-1-100"]
@@ -316,6 +382,73 @@ def test_bench_one_combo_aggregates_errors_and_mismatches_across_repeats(
     assert sample.mismatches == 1
 
 
+def test_bench_one_combo_maps_compression_ratio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    responses = iter(
+        [
+            _raw(10.0, 1.0, 2.0, bytes_read=100, uncompressed_bytes=1000),
+            _raw(12.0, 1.0, 2.0, bytes_read=100, uncompressed_bytes=1000),
+        ]
+    )
+    monkeypatch.setattr(
+        bench_module, "run_driver_load", lambda *args, **kwargs: next(responses)
+    )
+    ctx = BenchContext(_settings(), tmp_path, "driver", [])
+    sample = bench_one_combo(
+        ctx,
+        _Interp(),  # type: ignore[arg-type]
+        _Server([0.0, 0.0]),  # type: ignore[arg-type]
+        Workload("unit", "GET", "/"),
+        1,
+        "base",
+        duration=1.0,
+        repeats=2,
+        warmup=0,
+    )
+    assert sample.bytes_read == 100
+    assert sample.uncompressed_bytes == 1000
+    assert sample.compression_ratio == 10.0
+
+    missing = _raw(10.0, 1.0, 2.0)
+    monkeypatch.setattr(
+        bench_module, "run_driver_load", lambda *args, **kwargs: missing
+    )
+    missing_sample = bench_one_combo(
+        ctx,
+        _Interp(),  # type: ignore[arg-type]
+        _Server([0.0, 0.0]),  # type: ignore[arg-type]
+        Workload("unit", "GET", "/"),
+        1,
+        "base",
+        duration=1.0,
+        repeats=1,
+        warmup=0,
+    )
+    assert missing_sample.bytes_read is None
+    assert missing_sample.uncompressed_bytes is None
+    assert missing_sample.compression_ratio is None
+
+    zero_uncompressed = _raw(10.0, 1.0, 2.0, bytes_read=100, uncompressed_bytes=0)
+    monkeypatch.setattr(
+        bench_module, "run_driver_load", lambda *args, **kwargs: zero_uncompressed
+    )
+    zero_sample = bench_one_combo(
+        ctx,
+        _Interp(),  # type: ignore[arg-type]
+        _Server([0.0, 0.0]),  # type: ignore[arg-type]
+        Workload("unit", "GET", "/"),
+        1,
+        "base",
+        duration=1.0,
+        repeats=1,
+        warmup=0,
+    )
+    assert zero_sample.bytes_read == 100
+    assert zero_sample.uncompressed_bytes == 0
+    assert zero_sample.compression_ratio is None
+
+
 def test_bench_sample_null_round_trip_and_legacy_defaults() -> None:
     sample = BenchSample(
         "py315",
@@ -339,6 +472,9 @@ def test_bench_sample_null_round_trip_and_legacy_defaults() -> None:
     restored = BenchSample.from_dict(data)
     assert restored.lat_ms_p50 is None
     assert restored.first_byte_ms_p50 is None
+    assert restored.bytes_read is None
+    assert restored.uncompressed_bytes is None
+    assert restored.compression_ratio is None
 
     legacy = dict(data)
     for key in (
@@ -349,6 +485,9 @@ def test_bench_sample_null_round_trip_and_legacy_defaults() -> None:
         "decodable_ms_p50",
         "decodable_ms_p99",
         "mismatches",
+        "bytes_read",
+        "uncompressed_bytes",
+        "compression_ratio",
     ):
         legacy.pop(key)
     legacy_sample = BenchSample.from_dict(legacy)
@@ -373,10 +512,33 @@ def test_write_bench_summary_keeps_null_metrics_blank(tmp_path: Path) -> None:
     )
     write_bench_summary(tmp_path, [sample])
     text = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "compression ratio" in text
     assert "n/a" in text
     loaded = load_summary(tmp_path)
     assert loaded[0].lat_ms_p99 is None
     assert loaded[0].first_byte_ms_p50 is None
+    assert loaded[0].compression_ratio is None
+
+    measured = BenchSample(
+        "py315",
+        "base",
+        "unit",
+        1,
+        1.0,
+        5.0,
+        6.0,
+        10,
+        0,
+        1.0,
+        2.0,
+        "driver",
+        bytes_read=100,
+        uncompressed_bytes=1000,
+        compression_ratio=10.0,
+    )
+    write_bench_summary(tmp_path, [measured])
+    measured_text = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "10.000" in measured_text
 
 
 def test_driver_only_preflight_precedence() -> None:
@@ -636,12 +798,19 @@ def test_run_bench_for_interpreter_writes_config_manifest_and_rejects_mismatch(
     assert manifest.exists()
     data = json.loads(manifest.read_text(encoding="utf-8"))
     assert data["worker_count"] == PARALLEL_WORKER_COUNT
+    assert data["compression_level"] == DAVCompressLevel.RECOMMEND.value
+    assert data["compression_min_length"] == DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
     assert data["loadgen"] == "driver"
     validate_manifest_generated_at(data)
     config_text = (tmp_path / "bench" / "py315" / "config-base.toml").read_text(
         encoding="utf-8"
     )
     assert f"worker_count = {PARALLEL_WORKER_COUNT}" in config_text
+    assert f'level = "{DAVCompressLevel.RECOMMEND.value}"' in config_text
+    assert (
+        f"content_minimum_length = {DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH}"
+        in config_text
+    )
     assert not (tmp_path / "config-py315-base.toml").exists()
     assert not list(tmp_path.rglob("*.tmp"))
     with pytest.raises(ToolError, match="different bench matrix"):
@@ -679,6 +848,8 @@ def test_bench_one_reads_explicit_matrix_env(
     monkeypatch.setenv(
         "TOOLS_PERF_COMPRESSION_WORKER_COUNT", str(PARALLEL_WORKER_COUNT)
     )
+    monkeypatch.setenv("TOOLS_PERF_COMPRESSION_LEVEL", "best")
+    monkeypatch.setenv("TOOLS_PERF_COMPRESSION_MIN_LENGTH", "4096")
     monkeypatch.setattr(Settings, "load", lambda: _settings())
     monkeypatch.setattr(bench_one_task, "ensure_fixtures", lambda *a, **k: None)
     monkeypatch.setattr(bench_one_task, "probe_interpreter", fake_probe)
@@ -688,6 +859,9 @@ def test_bench_one_reads_explicit_matrix_env(
     matrix = captured["matrix"]
     assert [workload.name for workload in matrix.workloads] == [GET_4K_GZIP_WORKLOAD]
     assert captured["compression_worker_count"] == PARALLEL_WORKER_COUNT
+    assert captured["compression_options"] == CompressionOptions(
+        level=DAVCompressLevel.BEST, content_minimum_length=4096
+    )
     assert captured["ctx_loadgen"] == "driver"
     assert captured["run_dir"] == Path("vm-results")
 
@@ -747,6 +921,42 @@ def test_bench_matrix_validation_rejects_invalid_effective_values() -> None:
     for matrix in invalid:
         with pytest.raises(ToolError):
             validate_bench_matrix(matrix)
+
+
+def test_bench_manifest_records_and_conflicts_compression_options(
+    tmp_path: Path,
+) -> None:
+    options = resolve_compression_options(level="fast", content_minimum_length=4096)
+    params = bench_manifest_data(
+        label="py315",
+        variants=("base",),
+        workloads=(GET_4K_GZIP_WORKLOAD,),
+        concurrencies=(1,),
+        compression_worker_count=None,
+        compression_options=options,
+        quick=False,
+        loadgen="driver",
+        duration=1.0,
+        repeats=1,
+        warmup=0,
+        cooldown=0.0,
+    )
+    write_bench_manifest(tmp_path, "py315", params)
+    written = json.loads(
+        bench_manifest_path(tmp_path, "py315").read_text(encoding="utf-8")
+    )
+    assert written["compression_level"] == "fast"
+    assert written["compression_min_length"] == 4096
+    check_bench_manifest(tmp_path, "py315", params)
+
+    for changed_key, changed_value in (
+        ("compression_level", "best"),
+        ("compression_min_length", 8192),
+    ):
+        changed = dict(params)
+        changed[changed_key] = changed_value
+        with pytest.raises(ToolError, match="different bench matrix"):
+            check_bench_manifest(tmp_path, "py315", changed)
 
 
 def test_bench_manifest_timestamp_compatibility_and_non_object(tmp_path: Path) -> None:
@@ -918,6 +1128,8 @@ def test_bench_one_quick_without_env_uses_legacy_defaults(
         "TOOLS_PERF_COOLDOWN",
         "TOOLS_PERF_CONCURRENCIES",
         "TOOLS_PERF_COMPRESSION_WORKER_COUNT",
+        "TOOLS_PERF_COMPRESSION_LEVEL",
+        "TOOLS_PERF_COMPRESSION_MIN_LENGTH",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(Settings, "load", lambda: _settings())
@@ -933,6 +1145,46 @@ def test_bench_one_quick_without_env_uses_legacy_defaults(
     assert matrix.repeats == 1
     assert matrix.warmup == 0
     assert matrix.concurrencies == (1,)
+    assert captured["compression_options"] == CompressionOptions()
+
+
+def test_bench_one_rejects_invalid_compression_env(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("TOOLS_PERF_COMPRESSION_LEVEL", "unknown")
+    monkeypatch.setattr(Settings, "load", lambda: _settings())
+    monkeypatch.setattr(bench_one_task, "ensure_fixtures", lambda *a, **k: None)
+    assert bench_one_task.main(["bench_one", "venv-py315", "py315-lima"]) == 2
+    assert "TOOLS_PERF_COMPRESSION_LEVEL" in capsys.readouterr().out
+
+    monkeypatch.setenv("TOOLS_PERF_COMPRESSION_LEVEL", "recommend")
+    monkeypatch.setenv("TOOLS_PERF_COMPRESSION_MIN_LENGTH", "-1")
+    assert bench_one_task.main(["bench_one", "venv-py315", "py315-lima"]) == 2
+    assert "TOOLS_PERF_COMPRESSION_MIN_LENGTH" in capsys.readouterr().out
+
+
+def test_bench_cli_rejects_invalid_compression_options_before_side_effects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    side_effects: list[str] = []
+    monkeypatch.setattr(
+        cli_module,
+        "Settings",
+        SimpleNamespace(load=lambda: side_effects.append("settings")),
+    )
+    monkeypatch.setattr(
+        cli_module,
+        "ensure_fixtures",
+        lambda *a, **k: side_effects.append("fixtures"),
+    )
+    for args in (
+        ["bench", "--compression-level", "unknown"],
+        ["bench", "--compression-min-length", "-1"],
+    ):
+        result = CliRunner().invoke(cli_module.cli, args)
+        assert result.exit_code == 2
+        assert "Traceback" not in result.output
+    assert side_effects == []
 
 
 def test_bench_cli_rejects_invalid_worker_count_before_side_effects(
@@ -1024,7 +1276,49 @@ def test_bench_cli_quick_uses_cpu_based_worker_count(
     result = CliRunner().invoke(cli_module.cli, ["bench", "--quick"])
     assert result.exit_code == 0, result.output
     assert captured["kwargs"]["compression_worker_count"] == CPU_DEFAULT_WORKER_COUNT
+    assert captured["kwargs"]["compression_options"] == CompressionOptions()
     assert captured["kwargs"]["quick"] is True
+
+
+def test_bench_cli_quick_passes_compression_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, Any] = {}
+    interpreter = SimpleNamespace(label="py315", available=True, version="3.15")
+    monkeypatch.setattr(Settings, "load", lambda: _settings())
+    monkeypatch.setattr(cli_module, "ensure_fixtures", lambda *a, **k: None)
+    monkeypatch.setattr(cli_module, "create_run_dir", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(
+        cli_module, "discover_interpreters", lambda *a, **k: [interpreter]
+    )
+    monkeypatch.setattr(cli_module, "resolve_loadgen", lambda *a, **k: "driver")
+    monkeypatch.setattr(cli_module, "_sync_host_interpreters", lambda *a, **k: None)
+    monkeypatch.setattr(cli_module, "write_meta", lambda *a, **k: None)
+    monkeypatch.setattr(cli_module, "collect_bench_samples", lambda *a, **k: [])
+    monkeypatch.setattr(cli_module, "write_bench_summary", lambda *a, **k: None)
+
+    def fake_run(
+        ctx: BenchContext, interp: Any, variants: Any, matrix: Any, **kwargs: Any
+    ) -> None:
+        captured["kwargs"] = kwargs
+
+    monkeypatch.setattr(cli_module, "run_bench_for_interpreter", fake_run)
+    result = CliRunner().invoke(
+        cli_module.cli,
+        [
+            "bench",
+            "--quick",
+            "--compression-level",
+            "best",
+            "--compression-min-length",
+            "4096",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    options = captured["kwargs"]["compression_options"]
+    assert options == CompressionOptions(
+        level=DAVCompressLevel.BEST, content_minimum_length=4096
+    )
 
 
 def test_bench_cli_preflights_all_labels_before_side_effects(

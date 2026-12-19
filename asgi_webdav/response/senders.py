@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import zlib
 from collections.abc import Sequence
 from contextlib import suppress
@@ -15,16 +14,11 @@ from asgiref.typing import (
     ASGISendEvent,
 )
 
-if sys.version_info >= (3, 14):
-    from compression import zstd
-else:
-    from backports import zstd  # pragma: no cover
-
 from asgi_webdav.config import Config
 from asgi_webdav.constants import (
     COMPRESSION_ONE_SHOT_MAX_SIZE,
     COMPRESSION_SYNC_MAX_SIZE,
-    DAVCompressLevel,
+    DAVResponseContentEncoding,
     DAVSenderName,
 )
 from asgi_webdav.request import DAVRequest
@@ -35,6 +29,7 @@ from .codecs import (
     _iter_compression_batches,
     _ZlibCompressorAdapter,
     _ZstdCompressorAdapter,
+    compression_level_for,
 )
 from .common import (
     CompressorLike,
@@ -302,13 +297,9 @@ class DAVSenderZstd(DAVSenderCompressionAbc):
         service: CompressionService | None = None,
     ):
         super().__init__(config=config, response=response, service=service)
-        if config.compression.level == DAVCompressLevel.FAST:
-            level = 1
-        elif config.compression.level == DAVCompressLevel.BEST:
-            level = 19
-        else:
-            level = zstd.COMPRESSION_LEVEL_DEFAULT
-        self.compress_level = level
+        self.compress_level = compression_level_for(
+            config.compression.level, DAVResponseContentEncoding.ZSTD
+        )
 
     def _make_compressor(self) -> CompressorLike:
         return _ZstdCompressorAdapter(self.compress_level)
@@ -324,13 +315,9 @@ class DAVSenderDeflate(DAVSenderCompressionAbc):
         service: CompressionService | None = None,
     ):
         super().__init__(config=config, response=response, service=service)
-        if config.compression.level == DAVCompressLevel.FAST:
-            level = zlib.Z_BEST_SPEED
-        elif config.compression.level == DAVCompressLevel.BEST:
-            level = zlib.Z_BEST_COMPRESSION
-        else:
-            level = zlib.Z_DEFAULT_COMPRESSION
-        self.compress_level = level
+        self.compress_level = compression_level_for(
+            config.compression.level, DAVResponseContentEncoding.DEFLATE
+        )
 
     def _make_compressor(self) -> CompressorLike:
         return _ZlibCompressorAdapter(self.compress_level, zlib.MAX_WBITS)
@@ -346,13 +333,9 @@ class DAVSenderGzip(DAVSenderCompressionAbc):
         service: CompressionService | None = None,
     ):
         super().__init__(config=config, response=response, service=service)
-        if config.compression.level == DAVCompressLevel.FAST:
-            level = 1
-        elif config.compression.level == DAVCompressLevel.BEST:
-            level = 9
-        else:
-            level = 4
-        self.compress_level = level
+        self.compress_level = compression_level_for(
+            config.compression.level, DAVResponseContentEncoding.GZIP
+        )
 
     def _make_compressor(self) -> CompressorLike:
         return _ZlibCompressorAdapter(self.compress_level, 16 + zlib.MAX_WBITS)

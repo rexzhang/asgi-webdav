@@ -27,6 +27,7 @@ from tools.perf.config_gen import (
     build_config_dict,
     config_to_toml,
     perf_compression_worker_count,
+    resolve_compression_options,
 )
 from tools.perf.loadgen import estimate_load_timeout
 from tools.perf.logs import LogArchiveResult, LogBatchResult
@@ -42,7 +43,9 @@ from tools.perf.vm import (
     VM_BENCH_VARIANTS,
     GuestRun,
     VmRunResult,
+    _archive_tracked_repo,
     _clear_vm_bench_results,
+    _is_private_archive_path,
     _merge_valid_bench_results,
     _merge_vm_results,
     _resolve_vm_bench_matrix,
@@ -574,6 +577,19 @@ def test_resolve_vm_bench_matrix_clamps_and_validates() -> None:
             _resolve_vm_bench_matrix(settings, False)
 
 
+def test_resolve_vm_bench_matrix_explicit_timing_overrides_clamp() -> None:
+    matrix = _resolve_vm_bench_matrix(
+        _settings((1,), duration=1.0, repeats=1, warmup=0),
+        False,
+        duration=10.0,
+        repeats=5,
+        warmup=1,
+    )
+    assert matrix.duration == 10.0
+    assert matrix.repeats == 5
+    assert matrix.warmup == 1
+
+
 def test_vm_bench_timeout_quick_and_full_combos(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -816,6 +832,8 @@ def test_vm_bench_exports_effective_concurrencies_to_guest(
         f'export TOOLS_PERF_COMPRESSION_WORKER_COUNT="{VM_DEFAULT_WORKER_COUNT}"'
         in captured[0]
     )
+    assert 'export TOOLS_PERF_COMPRESSION_LEVEL="recommend"' in captured[0]
+    assert 'export TOOLS_PERF_COMPRESSION_MIN_LENGTH="1024"' in captured[0]
 
 
 def test_vm_bench_custom_matrix_exports_options_and_skips_auto_save(
@@ -849,6 +867,10 @@ def test_vm_bench_custom_matrix_exports_options_and_skips_auto_save(
             "2",
             "--compression-worker-count",
             str(PARALLEL_WORKER_COUNT),
+            "--compression-level",
+            "fast",
+            "--compression-min-length",
+            "4096",
         ],
     )
     assert result.exit_code == 0, result.output
@@ -860,8 +882,83 @@ def test_vm_bench_custom_matrix_exports_options_and_skips_auto_save(
         f'export TOOLS_PERF_COMPRESSION_WORKER_COUNT="{PARALLEL_WORKER_COUNT}"'
         in captured[0]
     )
+    assert 'export TOOLS_PERF_COMPRESSION_LEVEL="fast"' in captured[0]
+    assert 'export TOOLS_PERF_COMPRESSION_MIN_LENGTH="4096"' in captured[0]
     assert "export TOOLS_PERF_WARMUP=0" in captured[0]
     assert "export TOOLS_PERF_COOLDOWN=0.0" in captured[0]
+
+
+def test_vm_bench_explicit_timing_options_export_to_guest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings((1,), duration=1.0, repeats=1, warmup=0)
+    captured: list[str] = []
+
+    def runner(
+        settings_arg: Settings,
+        script: str,
+        run_dir_arg: Path,
+        kind: str,
+        *,
+        timeout: float,
+        **kwargs: Any,
+    ) -> VmRunResult:
+        captured.append(script)
+        for label in VM_LABELS:
+            _write_sample(run_dir_arg, label, GZIP_WORKLOAD, 1)
+        return VmRunResult(exit_code=0, timed_out=False, tarball_fetched=True)
+
+    _, saved = _prepare_vm_bench(monkeypatch, tmp_path, runner, settings=settings)
+    result = CliRunner().invoke(
+        vm_module.vm,
+        [
+            "bench",
+            "-w",
+            GZIP_WORKLOAD,
+            "-c",
+            "1",
+            "--duration",
+            "10",
+            "--repeats",
+            "5",
+            "--warmup",
+            "1",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert saved == []
+    assert "export TOOLS_PERF_DURATION=10.0" in captured[0]
+    assert "export TOOLS_PERF_REPEATS=5" in captured[0]
+    assert "export TOOLS_PERF_WARMUP=1" in captured[0]
+
+
+def test_vm_bench_rejects_timing_options_with_quick() -> None:
+    result = CliRunner().invoke(
+        vm_module.vm,
+        ["bench", "--quick", "--duration", "10"],
+    )
+    assert result.exit_code != 0
+    assert "cannot be used with --quick" in result.output
+
+
+def test_vm_bench_validates_timing_before_starting_vm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[str] = []
+
+    monkeypatch.setattr(Settings, "load", lambda: _settings())
+    monkeypatch.setattr(
+        vm_module,
+        "ensure_vm",
+        lambda *args, **kwargs: started.append("ensure_vm"),
+    )
+    result = CliRunner().invoke(
+        vm_module.vm,
+        ["bench", "--duration", "0"],
+    )
+    assert result.exit_code != 0
+    assert isinstance(result.exception, ToolError)
+    assert started == []
 
 
 def test_vm_bench_save_baseline_opt_in_for_custom_matrix(
@@ -969,6 +1066,56 @@ def test_vm_bench_rejects_errors_and_mismatches_in_samples(
     assert isinstance(result.exception, ToolError)
     assert "errors/mismatches" in str(result.exception)
     assert saved == []
+
+
+def test_tracked_archive_excludes_private_and_keeps_worktree_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / "tools" / "perf").mkdir(parents=True)
+    (repo / "tools" / "perf" / "ok.py").write_text("modified\n", encoding="utf-8")
+    (repo / "deploy.toml").write_text("private\n", encoding="utf-8")
+    (repo / ".env").write_text("private\n", encoding="utf-8")
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "settings.json").write_text("private\n", encoding="utf-8")
+
+    def fake_run(argv: list[str], **kwargs: Any) -> Any:
+        assert argv[:2] == ["git", "-C"]
+        return SimpleNamespace(
+            returncode=0,
+            stdout=("tools/perf/ok.py\0deploy.toml\0.env\0" ".claude/settings.json\0"),
+        )
+
+    monkeypatch.setattr(vm_module, "run_argv", fake_run)
+    archive = tmp_path / "repo.tar.gz"
+    _archive_tracked_repo(repo, archive)
+
+    assert _is_private_archive_path("deploy.toml")
+    assert _is_private_archive_path(".env")
+    assert _is_private_archive_path(".claude/settings.json")
+    assert not _is_private_archive_path("tools/perf/ok.py")
+    with tarfile.open(archive, "r:gz") as tar:
+        assert tar.getnames() == ["tools/perf/ok.py"]
+        member = tar.extractfile("tools/perf/ok.py")
+        assert member is not None
+        assert member.read() == b"modified\n"
+
+
+def test_tracked_archive_rejects_missing_worktree_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr(
+        vm_module,
+        "run_argv",
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=0,
+            stdout="missing.py\0",
+        ),
+    )
+    with pytest.raises(ToolError, match="missing"):
+        _archive_tracked_repo(repo, tmp_path / "repo.tar.gz")
 
 
 def test_sync_vm_venvs_copies_script_and_cleans_up(
@@ -1189,7 +1336,12 @@ def _one_workload_matrix() -> BenchMatrix:
 
 
 def _write_label_tree(
-    root: Path, label: str, matrix: BenchMatrix, *, worker_count: int | None = None
+    root: Path,
+    label: str,
+    matrix: BenchMatrix,
+    *,
+    worker_count: int | None = None,
+    compression_options: Any = None,
 ) -> Path:
     label_dir = root / "bench" / label
     label_dir.mkdir(parents=True, exist_ok=True)
@@ -1198,6 +1350,7 @@ def _write_label_tree(
         label=label,
         variants=("base",),
         compression_worker_count=worker_count,
+        compression_options=compression_options,
         quick=False,
         loadgen="driver",
     )
@@ -1206,6 +1359,7 @@ def _write_label_tree(
         "base",
         fixtures_fs_uri=GUEST_FIXTURES_URI,
         compression_worker_count=worker_count,
+        compression_options=compression_options,
     )
     (label_dir / "config-base.toml").write_text(
         config_to_toml(config), encoding="utf-8"
@@ -1214,6 +1368,58 @@ def _write_label_tree(
         for concurrency in matrix.concurrencies:
             _write_sample(root, label, workload.name, concurrency)
     return label_dir
+
+
+def test_merge_valid_bench_results_checks_compression_options(tmp_path: Path) -> None:
+    options = resolve_compression_options(level="fast", content_minimum_length=4096)
+    matrix = _one_workload_matrix()
+    expected_keys = expected_vm_bench_keys(matrix)
+    expected_manifests = {
+        label: bench_manifest_for_matrix(
+            matrix,
+            label=label,
+            variants=("base",),
+            compression_worker_count=None,
+            compression_options=options,
+            quick=False,
+            loadgen="driver",
+        )
+        for label in VM_LABELS
+    }
+    extracted = tmp_path / "extracted"
+    run_dir = tmp_path / "run"
+    for label in VM_LABELS:
+        _write_label_tree(extracted, label, matrix, compression_options=options)
+
+    errors = _merge_valid_bench_results(
+        extracted, run_dir, expected_manifests, expected_keys, None, options
+    )
+    assert errors == []
+    assert (run_dir / "bench" / VM_LABELS[0] / "matrix.json").is_file()
+
+    extracted_bad = tmp_path / "extracted-bad"
+    bad_dir = _write_label_tree(
+        extracted_bad, VM_LABELS[0], matrix, compression_options=options
+    )
+    default_config = build_config_dict("base", fixtures_fs_uri=GUEST_FIXTURES_URI)
+    (bad_dir / "config-base.toml").write_text(
+        config_to_toml(default_config), encoding="utf-8"
+    )
+    run_dir_bad = tmp_path / "run-bad"
+    errors_bad = _merge_valid_bench_results(
+        extracted_bad,
+        run_dir_bad,
+        {VM_LABELS[0]: expected_manifests[VM_LABELS[0]]},
+        expected_keys,
+        None,
+        options,
+    )
+    assert any(
+        VM_LABELS[0] in error
+        and "does not match requested bench configuration" in error
+        for error in errors_bad
+    )
+    assert not (run_dir_bad / "bench" / VM_LABELS[0]).exists()
 
 
 def test_merge_valid_bench_results_filters_invalid_labels_and_keeps_host(
@@ -1407,6 +1613,15 @@ def test_vm_bench_rejects_invalid_concurrency_and_worker_count(
     assert invalid_worker.exit_code == 2
     assert "compression-worker-count" in invalid_worker.output
     assert "Traceback" not in invalid_worker.output
+    assert side_effects == []
+
+    for args in (
+        ["bench", "--compression-level", "unknown"],
+        ["bench", "--compression-min-length", "-1"],
+    ):
+        invalid_option = CliRunner().invoke(vm_module.vm, args)
+        assert invalid_option.exit_code == 2
+        assert "Traceback" not in invalid_option.output
     assert side_effects == []
 
 

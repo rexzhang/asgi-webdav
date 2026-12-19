@@ -712,6 +712,13 @@ def validate_compression_worker_count(
         )
 
 
+def validate_compression_content_minimum_length(
+    value: int, *, field_name: str = "compression.content_minimum_length"
+) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{field_name} must be a non-negative integer")
+
+
 # Response|Compression ---
 DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH = 1024  # bytes
 DEFAULT_COMPRESSION_CONTENT_TYPE_RULE = r"^application/(?:xml|json)$|^text/"

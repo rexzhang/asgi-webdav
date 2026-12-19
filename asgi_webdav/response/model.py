@@ -6,7 +6,6 @@ from logging import getLogger
 
 from asgi_webdav.config import Config
 from asgi_webdav.constants import (
-    DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
     DAVMethod,
     DAVResponseBodyStream,
     DAVResponseContentEncoding,
@@ -107,7 +106,7 @@ class DAVResponse:
         decision = _select_content_encoding(config, qualities)
         if (
             length is not None
-            and length < DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
+            and length < config.compression.content_minimum_length
             and decision.identity_acceptable
         ):
             return EncodingDecision(DAVResponseContentEncoding.IDENTITY, True)

@@ -47,7 +47,10 @@ from tools.perf.compat import (
     compat_smoke,
     write_compat_summary,
 )
-from tools.perf.config_gen import resolve_compression_worker_count
+from tools.perf.config_gen import (
+    resolve_compression_options,
+    resolve_compression_worker_count,
+)
 from tools.perf.envsync import sync_host_venv
 from tools.perf.fixtures import ensure_fixtures
 from tools.perf.interpreters import Interpreter, discover_interpreters
@@ -183,6 +186,16 @@ def fixtures(recreate: bool) -> None:
     type=click.IntRange(0, COMPRESSION_WORKER_COUNT_MAX),
     default=None,
 )
+@click.option(
+    "--compression-level",
+    type=click.Choice(["fast", "recommend", "best"]),
+    default=None,
+)
+@click.option(
+    "--compression-min-length",
+    type=click.IntRange(min=0),
+    default=None,
+)
 @keep_awake_command
 def bench(
     labels: tuple[str, ...],
@@ -196,6 +209,8 @@ def bench(
     stall: bool,
     run_dir: str | None,
     compression_worker_count: int | None,
+    compression_level: str | None,
+    compression_min_length: int | None,
 ) -> None:
     """Run the HTTP throughput matrix."""
     settings = Settings.load()
@@ -218,6 +233,10 @@ def bench(
     )
     validate_bench_matrix(matrix)
     effective_worker_count = resolve_compression_worker_count(compression_worker_count)
+    compression_options = resolve_compression_options(
+        level=compression_level,
+        content_minimum_length=compression_min_length,
+    )
     the_variants = variants or ("base",)
     the_labels = labels or ("py314", "py315")
     interpreters = discover_interpreters(settings, the_labels)
@@ -231,6 +250,7 @@ def bench(
             label=interp.label,
             variants=the_variants,
             compression_worker_count=effective_worker_count,
+            compression_options=compression_options,
             quick=quick,
             loadgen=loadgen_resolved,
         )
@@ -259,6 +279,7 @@ def bench(
             the_variants,
             matrix,
             compression_worker_count=effective_worker_count,
+            compression_options=compression_options,
             quick=quick,
         )
         if stall:
@@ -467,7 +488,9 @@ def inproc(
 @click.argument("run_dir_a", type=click.Path(exists=True), required=False)
 @click.argument("run_dir_b", type=click.Path(exists=True), required=False)
 @click.option(
-    "--metric", type=click.Choice(["rps", "p99", "cpu_per_req"]), default="rps"
+    "--metric",
+    type=click.Choice(["rps", "p99", "cpu_per_req", "compression_ratio"]),
+    default="rps",
 )
 @click.option(
     "--highlight-threshold",

@@ -80,6 +80,7 @@ class DriverResult:
     decodable_ms_p50: float | None
     decodable_ms_p99: float | None
     mismatches: int
+    uncompressed_bytes: int | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -100,6 +101,7 @@ class DriverResult:
             "lat_ms_p99": _round_optional(self.lat_ms_p99, 3),
             "lat_ms_mean": _round_optional(self.lat_ms_mean, 3),
             "bytes_read": self.bytes_read,
+            "uncompressed_bytes": self.uncompressed_bytes,
             "first_byte_ms_p50": _round_optional(self.first_byte_ms_p50, 3),
             "first_byte_ms_p99": _round_optional(self.first_byte_ms_p99, 3),
             "first_body_ms_p50": _round_optional(self.first_body_ms_p50, 3),
@@ -189,6 +191,7 @@ class _ResponseRead:
     first_byte_ms: float
     first_body_ms: float | None
     decodable_ms: float | None
+    uncompressed_bytes: int | None
 
 
 def _make_zstd_decompressor() -> Any | None:
@@ -253,6 +256,7 @@ async def _read_response(
     status = int(parts[1])
 
     content_length: int | None = None
+    uncompressed_length: int | None = None
     content_encoding = b"identity"
     chunked = False
     while True:
@@ -268,6 +272,13 @@ async def _read_response(
             chunked = True
         elif key == "content-encoding":
             content_encoding = value.encode("latin-1").lower()
+        elif key == "x-uncompressed-content-length":
+            try:
+                parsed_length = int(value)
+            except ValueError:
+                uncompressed_length = None
+            else:
+                uncompressed_length = parsed_length if parsed_length > 0 else None
     probe = _DecodeProbe(content_encoding) if decode_probe else None
 
     body_bytes = 0
@@ -285,7 +296,7 @@ async def _read_response(
             decodable_ms = (now - request_started) * 1000.0
 
     if no_body or status in (204, 304):
-        return _ResponseRead(status, 0, content_encoding, first_byte_ms, None, None)
+        return _ResponseRead(status, 0, content_encoding, first_byte_ms, None, None, 0)
     if chunked:
         while True:
             size_line = await reader.readline()
@@ -314,6 +325,13 @@ async def _read_response(
             body_bytes += len(block)
             observe(block)
 
+    uncompressed_bytes: int | None
+    if body_bytes == 0:
+        uncompressed_bytes = 0
+    elif content_encoding in (b"", b"identity"):
+        uncompressed_bytes = body_bytes
+    else:
+        uncompressed_bytes = uncompressed_length
     return _ResponseRead(
         status,
         body_bytes,
@@ -321,6 +339,7 @@ async def _read_response(
         first_byte_ms,
         first_body_ms,
         decodable_ms,
+        uncompressed_bytes,
     )
 
 
@@ -331,6 +350,8 @@ async def _worker(
     counter: Counter[str],
     latencies: list[float],
     total_bytes: list[int],
+    total_uncompressed_bytes: list[int],
+    unknown_uncompressed_bytes: list[bool],
     first_byte_latencies: list[float],
     first_body_latencies: list[float],
     decodable_latencies: list[float],
@@ -412,6 +433,10 @@ async def _worker(
                 if response.decodable_ms is not None:
                     decodable_latencies.append(response.decodable_ms)
                 total_bytes[0] += response.body_bytes
+                if response.uncompressed_bytes is None:
+                    unknown_uncompressed_bytes[0] = True
+                else:
+                    total_uncompressed_bytes[0] += response.uncompressed_bytes
             else:
                 counter["errors"] += 1
     finally:
@@ -440,6 +465,8 @@ async def _run_load(
     first_body_latencies: list[float] = []
     decodable_latencies: list[float] = []
     total_bytes = [0]
+    total_uncompressed_bytes = [0]
+    unknown_uncompressed_bytes = [False]
     remaining = [count if count is not None else 0]
     deadline = time.monotonic() + duration if duration is not None else None
     start = time.perf_counter()
@@ -452,6 +479,8 @@ async def _run_load(
                 counter,
                 latencies,
                 total_bytes,
+                total_uncompressed_bytes,
+                unknown_uncompressed_bytes,
                 first_byte_latencies,
                 first_body_latencies,
                 decodable_latencies,
@@ -489,6 +518,9 @@ async def _run_load(
         decodable_ms_p50=_percentile(decodable_latencies, 50),
         decodable_ms_p99=_percentile(decodable_latencies, 99),
         mismatches=counter["mismatch"],
+        uncompressed_bytes=(
+            None if unknown_uncompressed_bytes[0] else total_uncompressed_bytes[0]
+        ),
     )
 
 

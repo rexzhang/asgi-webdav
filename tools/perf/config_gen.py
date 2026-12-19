@@ -15,9 +15,15 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from asgi_webdav.constants import (
+    DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
+    DAVCompressLevel,
+    validate_compression_content_minimum_length,
+)
 from asgi_webdav.constants import (
     validate_compression_worker_count as _validate_compression_worker_count,
 )
@@ -29,6 +35,49 @@ DIGEST_PASSWORD = "password"
 
 VARIANTS: tuple[str, ...] = ("base", "quiet", "nocompress")
 PERF_COMPRESSION_WORKER_COUNT_CAP = 4
+
+
+@dataclass(frozen=True)
+class CompressionOptions:
+    level: DAVCompressLevel = DAVCompressLevel.RECOMMEND
+    content_minimum_length: int = DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
+
+    def __post_init__(self) -> None:
+        level: object = self.level
+        if isinstance(level, str):
+            try:
+                parsed = DAVCompressLevel(level)
+            except ValueError as exc:
+                raise ValueError(
+                    f"compression level must be one of "
+                    f"{', '.join(item.value for item in DAVCompressLevel)}"
+                ) from exc
+            object.__setattr__(self, "level", parsed)
+        elif not isinstance(level, DAVCompressLevel):
+            raise ValueError(
+                "compression level must be one of "
+                f"{', '.join(item.value for item in DAVCompressLevel)}"
+            )
+        validate_compression_content_minimum_length(self.content_minimum_length)
+
+
+def resolve_compression_options(
+    *,
+    level: DAVCompressLevel | str | None = None,
+    content_minimum_length: int | None = None,
+) -> CompressionOptions:
+    parsed_level = DAVCompressLevel(level) if isinstance(level, str) else level
+    if parsed_level is None:
+        parsed_level = DAVCompressLevel.RECOMMEND
+    effective_minimum_length = (
+        DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
+        if content_minimum_length is None
+        else content_minimum_length
+    )
+    return CompressionOptions(
+        level=parsed_level,
+        content_minimum_length=effective_minimum_length,
+    )
 
 
 def validate_compression_worker_count(value: int | None) -> None:
@@ -72,6 +121,7 @@ def build_config_dict(
     fixtures_fs_uri: str = "memory:///",
     digest: bool = False,
     compression_worker_count: int | None = None,
+    compression_options: CompressionOptions | None = None,
     cpu_count: int | None = None,
 ) -> dict[str, Any]:
     """Build the benchmark server config dict (base/quiet/nocompress).
@@ -85,6 +135,7 @@ def build_config_dict(
     effective_worker_count = resolve_compression_worker_count(
         compression_worker_count, cpu_count=cpu_count
     )
+    effective_compression = compression_options or CompressionOptions()
 
     accounts: list[dict[str, Any]] = [
         {
@@ -118,6 +169,8 @@ def build_config_dict(
         },
         "compression": {
             "enable": variant != "nocompress",
+            "level": effective_compression.level.value,
+            "content_minimum_length": effective_compression.content_minimum_length,
             "worker_count": effective_worker_count,
         },
     }
@@ -168,6 +221,12 @@ def config_to_toml(config: dict[str, Any]) -> str:
     if compression:
         lines.append("[compression]")
         lines.append(f"enable = {str(compression['enable']).lower()}")
+        if compression.get("level") is not None:
+            lines.append(f'level = "{compression["level"]}"')
+        if compression.get("content_minimum_length") is not None:
+            lines.append(
+                "content_minimum_length = " f"{compression['content_minimum_length']}"
+            )
         if compression.get("worker_count") is not None:
             lines.append(f"worker_count = {compression['worker_count']}")
         lines.append("")

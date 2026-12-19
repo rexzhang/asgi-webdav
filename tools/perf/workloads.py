@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from tools.common.error import ToolError
 
@@ -188,6 +188,129 @@ WORKLOAD_TABLE: dict[str, Workload] = {
         ),
     )
 }
+
+
+def _compression_workload(
+    name: str,
+    path: str,
+    encoding: str,
+    *,
+    accept_encoding: str | None = None,
+    count_mode: int | None = None,
+    expected_content_encoding: str | None,
+    decode_probe_every: int = 10,
+) -> Workload:
+    return Workload(
+        name=name,
+        method="GET",
+        path=path,
+        count_mode=count_mode,
+        accept_encoding=encoding if accept_encoding is None else accept_encoding,
+        expected_status=200,
+        expected_content_encoding=expected_content_encoding,
+        decode_probe_every=decode_probe_every,
+        driver_only=True,
+    )
+
+
+_COMPRESSION_FIXTURE_WORKLOADS: tuple[tuple[str, str, int | None, int], ...] = (
+    ("512b-text", "/fs/512b.txt", None, 10),
+    ("1k-text", "/fs/1k.txt", None, 10),
+    ("2k-text", "/fs/2k.txt", None, 10),
+    ("4k-text", "/fs/4k.txt", None, 5),
+    ("16k-text", "/fs/16k.txt", None, 10),
+    ("64k-text", "/fs/64k.txt", None, 10),
+    ("4k-json", "/fs/4k.json", None, 10),
+    ("64k-json", "/fs/64k.json", None, 10),
+    ("4k-html", "/fs/4k.html", None, 5),
+    ("1m-incompressible", "/fs/1m-incompressible.txt", 50, 10),
+    ("64m-text", "/fs/64m.txt", 10, 10),
+)
+_THRESHOLD_FIXTURES: tuple[tuple[str, str], ...] = (
+    ("512b-text", "/fs/512b.txt"),
+    ("1k-text", "/fs/1k.txt"),
+    ("2k-text", "/fs/2k.txt"),
+    ("4k-text", "/fs/4k.txt"),
+    ("16k-text", "/fs/16k.txt"),
+    ("64k-text", "/fs/64k.txt"),
+    ("4k-json", "/fs/4k.json"),
+    ("64k-json", "/fs/64k.json"),
+    ("4k-html", "/fs/4k.html"),
+)
+_COMPRESSION_ENCODINGS: tuple[str, ...] = ("gzip", "deflate", "zstd")
+
+for _encoding in _COMPRESSION_ENCODINGS:
+    for _prefix, _path, _count_mode, _probe_every in _COMPRESSION_FIXTURE_WORKLOADS:
+        _name = f"get-{_prefix}-{_encoding}"
+        if _name not in WORKLOAD_TABLE:
+            WORKLOAD_TABLE[_name] = _compression_workload(
+                _name,
+                _path,
+                _encoding,
+                count_mode=_count_mode,
+                expected_content_encoding=_encoding,
+                decode_probe_every=_probe_every,
+            )
+    _stream_name = f"get-64m-text-{_encoding}-stream"
+    if _stream_name not in WORKLOAD_TABLE:
+        WORKLOAD_TABLE[_stream_name] = _compression_workload(
+            _stream_name,
+            "/fs/64m.txt",
+            _encoding,
+            expected_content_encoding=_encoding,
+        )
+    _incompressible_stream_name = f"get-1m-incompressible-{_encoding}-stream"
+    if _incompressible_stream_name not in WORKLOAD_TABLE:
+        WORKLOAD_TABLE[_incompressible_stream_name] = _compression_workload(
+            _incompressible_stream_name,
+            "/fs/1m-incompressible.txt",
+            _encoding,
+            expected_content_encoding=_encoding,
+        )
+    _forced_name = f"get-512b-text-forced-{_encoding}"
+    if _forced_name not in WORKLOAD_TABLE:
+        WORKLOAD_TABLE[_forced_name] = _compression_workload(
+            _forced_name,
+            "/fs/512b.txt",
+            _encoding,
+            accept_encoding=f"{_encoding}, identity;q=0",
+            expected_content_encoding=_encoding,
+        )
+    for _prefix, _path in _THRESHOLD_FIXTURES:
+        _threshold_name = f"get-{_prefix}-{_encoding}-threshold"
+        WORKLOAD_TABLE[_threshold_name] = _compression_workload(
+            _threshold_name,
+            _path,
+            _encoding,
+            expected_content_encoding=None,
+        )
+
+_boundary_identity = "get-512b-text-identity"
+if _boundary_identity not in WORKLOAD_TABLE:
+    WORKLOAD_TABLE[_boundary_identity] = _compression_workload(
+        _boundary_identity,
+        "/fs/512b.txt",
+        "gzip",
+        expected_content_encoding="identity",
+    )
+_incompressible_identity = "get-1m-incompressible-identity"
+if _incompressible_identity not in WORKLOAD_TABLE:
+    WORKLOAD_TABLE[_incompressible_identity] = _compression_workload(
+        _incompressible_identity,
+        "/fs/1m-incompressible.txt",
+        "identity",
+        expected_content_encoding="identity",
+    )
+
+_propfind_gzip = WORKLOAD_TABLE["propfind-1-1000-gzip"]
+for _encoding in ("deflate", "zstd"):
+    _name = f"propfind-1-1000-{_encoding}"
+    WORKLOAD_TABLE[_name] = replace(
+        _propfind_gzip,
+        name=_name,
+        accept_encoding=_encoding,
+        expected_content_encoding=_encoding,
+    )
 
 DEFAULT_WORKLOADS: tuple[str, ...] = (
     "options",

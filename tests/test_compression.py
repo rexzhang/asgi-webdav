@@ -12,7 +12,9 @@ from asgi_webdav.constants import (
     COMPRESSION_SYNC_MAX_SIZE,
     COMPRESSION_WORKER_COUNT_MAX,
     COMPRESSION_WORKER_FIRST_BATCH_SIZE,
+    DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
     DEFAULT_COMPRESSION_WORKER_COUNT,
+    DAVCompressLevel,
     DAVResponseContentEncoding,
     DAVResponseContentType,
     DAVSenderName,
@@ -39,6 +41,7 @@ SECOND_STREAM_CHUNK = b"b" * COMPRESSION_SYNC_MAX_SIZE
 SMALL_SIZE = 100
 DISABLED_WORKER_COUNT = 0
 EXPECTED_DEFAULT_WORKER_COUNT = 2
+EXPECTED_DEFAULT_MINIMUM_LENGTH = DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
 PARALLEL_WORKER_COUNT = 2
 INVALID_WORKER_COUNT = COMPRESSION_WORKER_COUNT_MAX + 1
 
@@ -104,6 +107,79 @@ async def test_negotiation_small_body_threshold_and_identity_rejection() -> None
         make_request(headers=[(b"accept-encoding", b"gzip, identity;q=0")]),
     )
     assert response.matched_sender_name is DAVSenderName.GZIP
+
+
+async def test_negotiation_content_minimum_length_boundaries() -> None:
+    cases = (
+        (SMALL_SIZE, EXPECTED_DEFAULT_MINIMUM_LENGTH, DAVSenderName.RAW),
+        (
+            EXPECTED_DEFAULT_MINIMUM_LENGTH,
+            EXPECTED_DEFAULT_MINIMUM_LENGTH,
+            DAVSenderName.GZIP,
+        ),
+        (
+            EXPECTED_DEFAULT_MINIMUM_LENGTH,
+            EXPECTED_DEFAULT_MINIMUM_LENGTH + 1,
+            DAVSenderName.RAW,
+        ),
+        (
+            EXPECTED_DEFAULT_MINIMUM_LENGTH + 1,
+            EXPECTED_DEFAULT_MINIMUM_LENGTH + 1,
+            DAVSenderName.GZIP,
+        ),
+        (SMALL_SIZE, 0, DAVSenderName.GZIP),
+    )
+    for size, minimum_length, expected in cases:
+        config = Config(compression=Compression(content_minimum_length=minimum_length))
+        response = response_with_body(size)
+        await response.process(
+            config,
+            make_request(headers=[(b"accept-encoding", b"gzip")]),
+        )
+        assert response.matched_sender_name is expected
+
+    response = response_with_body(SMALL_SIZE)
+    await response.process(
+        Config(compression=Compression(content_minimum_length=4096)),
+        make_request(headers=[(b"accept-encoding", b"gzip, identity;q=0")]),
+    )
+    assert response.matched_sender_name is DAVSenderName.GZIP
+
+    response = response_with_body(SMALL_SIZE)
+    response.content_length = None
+    await response.process(
+        Config(compression=Compression(content_minimum_length=4096)),
+        make_request(headers=[(b"accept-encoding", b"gzip")]),
+    )
+    assert response.matched_sender_name is DAVSenderName.GZIP
+
+
+async def test_head_negotiation_uses_configured_minimum_length() -> None:
+    identity = DAVResponse(
+        200,
+        headers={b"Content-Type": b"text/plain"},
+        representation_length=SMALL_SIZE,
+        response_type=DAVResponseContentType.ANY,
+    )
+    await identity.process(
+        Config(compression=Compression(content_minimum_length=4096)),
+        make_request("HEAD", [(b"accept-encoding", b"gzip")]),
+    )
+    assert identity.matched_sender_name is DAVSenderName.RAW
+    assert identity.content_length == SMALL_SIZE
+
+    encoded = DAVResponse(
+        200,
+        headers={b"Content-Type": b"text/plain"},
+        representation_length=4096,
+        response_type=DAVResponseContentType.ANY,
+    )
+    await encoded.process(
+        Config(compression=Compression(content_minimum_length=4096)),
+        make_request("HEAD", [(b"accept-encoding", b"gzip")]),
+    )
+    assert encoded.content_encoding is DAVResponseContentEncoding.GZIP
+    assert encoded.content_length is None
 
 
 async def test_negotiation_rejects_and_clears_entity_headers() -> None:
@@ -512,10 +588,31 @@ def test_compression_default_worker_count() -> None:
     assert Compression().worker_count == EXPECTED_DEFAULT_WORKER_COUNT
 
 
+def test_compression_default_content_minimum_length() -> None:
+    assert Compression().content_minimum_length == EXPECTED_DEFAULT_MINIMUM_LENGTH
+
+
+def test_compression_legacy_positional_worker_count() -> None:
+    compression = Compression(
+        True,
+        True,
+        True,
+        True,
+        DAVCompressLevel.RECOMMEND,
+        "",
+        DISABLED_WORKER_COUNT,
+    )
+    assert compression.worker_count == DISABLED_WORKER_COUNT
+    assert compression.content_minimum_length == EXPECTED_DEFAULT_MINIMUM_LENGTH
+
+
 def test_compression_config_validation() -> None:
     for value in (True, -1, INVALID_WORKER_COUNT, 1.5, "1"):
         with pytest.raises(ValueError):
             Compression(worker_count=value)  # type: ignore[arg-type]
+    for value in (True, -1, 1.5, "1"):
+        with pytest.raises(ValueError):
+            Compression(content_minimum_length=value)  # type: ignore[arg-type]
 
 
 async def test_file_stream_aclose_before_iteration_closes_probe_file(

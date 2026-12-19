@@ -29,8 +29,10 @@ from tools.perf.awake import keep_awake_command
 from tools.perf.bench import BenchSample, BenchSampleKey
 from tools.perf.compat import collect_compat_entries, write_compat_summary
 from tools.perf.config_gen import (
+    CompressionOptions,
     build_config_dict,
     config_to_toml,
+    resolve_compression_options,
     resolve_compression_worker_count,
     validate_compression_worker_count,
 )
@@ -116,14 +118,20 @@ def _resolve_vm_bench_matrix(
     quick: bool,
     workload_names: Sequence[str] = (),
     concurrencies: Sequence[int] = (),
+    *,
+    duration: float | None = None,
+    repeats: int | None = None,
+    warmup: int | None = None,
 ) -> BenchMatrix:
     workloads = resolve_workloads(workload_names, quick=quick)
     chosen_concurrencies = resolve_concurrencies(
         concurrencies, default=settings.concurrencies, quick=quick
     )
-    raw_duration = 2.0 if quick else settings.duration
-    raw_repeats = 1 if quick else settings.repeats
-    raw_warmup = 0 if quick else settings.warmup
+    raw_duration = (
+        2.0 if quick else (settings.duration if duration is None else duration)
+    )
+    raw_repeats = 1 if quick else (settings.repeats if repeats is None else repeats)
+    raw_warmup = 0 if quick else (settings.warmup if warmup is None else warmup)
     validate_bench_matrix(
         BenchMatrix(
             workloads=workloads,
@@ -137,8 +145,16 @@ def _resolve_vm_bench_matrix(
     matrix = BenchMatrix(
         workloads=workloads,
         concurrencies=chosen_concurrencies,
-        duration=2.0 if quick else min(5.0, raw_duration),
-        repeats=1 if quick else min(3, raw_repeats),
+        duration=(
+            2.0
+            if quick
+            else (raw_duration if duration is not None else min(5.0, raw_duration))
+        ),
+        repeats=(
+            1
+            if quick
+            else (raw_repeats if repeats is not None else min(3, raw_repeats))
+        ),
         warmup=raw_warmup,
         cooldown=settings.cooldown,
     )
@@ -308,7 +324,9 @@ def _cleanup_guest_run(settings: Settings, guest_run: GuestRun) -> None:
 
 
 def _validate_bench_config(
-    label_dir: Path, compression_worker_count: int | None
+    label_dir: Path,
+    compression_worker_count: int | None,
+    compression_options: CompressionOptions | None = None,
 ) -> str | None:
     path = label_dir / "config-base.toml"
     if not path.is_file():
@@ -336,6 +354,7 @@ def _validate_bench_config(
             "base",
             fixtures_fs_uri=uri,
             compression_worker_count=compression_worker_count,
+            compression_options=compression_options,
         )
         expected_text = config_to_toml(expected)
     except ValueError as exc:
@@ -350,6 +369,7 @@ def _validate_bench_label_evidence(
     expected_manifest: dict[str, Any],
     expected_keys: frozenset[BenchSampleKey],
     compression_worker_count: int | None,
+    compression_options: CompressionOptions | None = None,
 ) -> str | None:
     manifest_path = label_dir / "matrix.json"
     if not manifest_path.is_file():
@@ -366,7 +386,9 @@ def _validate_bench_label_evidence(
         return str(exc)
     if manifest_params(manifest) != manifest_params(expected_manifest):
         return "matrix manifest does not match requested matrix"
-    config_error = _validate_bench_config(label_dir, compression_worker_count)
+    config_error = _validate_bench_config(
+        label_dir, compression_worker_count, compression_options
+    )
     if config_error is not None:
         return config_error
     seen: set[BenchSampleKey] = set()
@@ -405,6 +427,7 @@ def _merge_valid_bench_results(
     expected_manifests: dict[str, dict[str, Any]],
     expected_keys: frozenset[BenchSampleKey],
     compression_worker_count: int | None,
+    compression_options: CompressionOptions | None = None,
 ) -> list[str]:
     bench_src = extracted_root / "bench"
     errors: list[str] = []
@@ -419,6 +442,7 @@ def _merge_valid_bench_results(
             expected_manifests[label],
             expected_keys,
             compression_worker_count,
+            compression_options,
         )
         if reason is not None:
             errors.append(f"{label}: {reason}")
@@ -668,8 +692,43 @@ def setup() -> None:
     click.echo("vm setup complete (GIL/FT)")
 
 
+_TRACKED_ARCHIVE_EXCLUDED_ROOTS = frozenset({".claude"})
+_TRACKED_ARCHIVE_EXCLUDED_NAMES = frozenset({"deploy.toml", ".env"})
+
+
+def _is_private_archive_path(relative_path: str) -> bool:
+    path = Path(relative_path)
+    if not path.parts:
+        return True
+    if path.parts[0] in _TRACKED_ARCHIVE_EXCLUDED_ROOTS:
+        return True
+    return any(part in _TRACKED_ARCHIVE_EXCLUDED_NAMES for part in path.parts)
+
+
+def _tracked_archive_files(repo_root: Path) -> list[str]:
+    result = run_argv(
+        ["git", "-C", str(repo_root), "ls-files", "-z"],
+        cwd=repo_root,
+    )
+    if result.returncode != 0:
+        raise ToolError(f"git ls-files failed: {result.stdout[-200:]}")
+    return [item for item in result.stdout.split("\0") if item]
+
+
+def _archive_tracked_repo(repo_root: Path, archive_path: Path) -> None:
+    with tarfile.open(archive_path, "w:gz") as tar:
+        for relative in _tracked_archive_files(repo_root):
+            if _is_private_archive_path(relative):
+                continue
+            source = repo_root / relative
+            if not source.exists():
+                raise ToolError(f"tracked file missing from working tree: {relative}")
+            tar.add(source, arcname=relative)
+
+
 @vm.command("sync-repo")
-def sync_repo() -> None:
+@click.option("--tracked-only", is_flag=True, default=False)
+def sync_repo(tracked_only: bool = False) -> None:
     """Copy the repo (excluding venvs/git) and fixtures into the VM."""
     import tarfile
 
@@ -685,12 +744,22 @@ def sync_repo() -> None:
     ensure_fixtures(settings.fixtures_dir)
     stamp = int(time.time())
     repo_tar = Path("/tmp") / f"asgi-webdav-repo-{stamp}.tar.gz"
-    skip_names = {".git", "output", "htmlcov", ".mypy_cache", ".pytest_cache", ".env"}
-    with tarfile.open(repo_tar, "w:gz") as tar:
-        for item in REPO_ROOT.iterdir():
-            if item.name.startswith(".venv") or item.name in skip_names:
-                continue
-            tar.add(item, arcname=item.name)
+    if tracked_only:
+        _archive_tracked_repo(REPO_ROOT, repo_tar)
+    else:
+        skip_names = {
+            ".git",
+            "output",
+            "htmlcov",
+            ".mypy_cache",
+            ".pytest_cache",
+            ".env",
+        }
+        with tarfile.open(repo_tar, "w:gz") as tar:
+            for item in REPO_ROOT.iterdir():
+                if item.name.startswith(".venv") or item.name in skip_names:
+                    continue
+                tar.add(item, arcname=item.name)
     run_argv(
         ["limactl", "cp", str(repo_tar), f"{settings.vm_name}:~/repo.tar.gz"],
         timeout=300.0,
@@ -768,6 +837,8 @@ export TOOLS_PERF_COOLDOWN={bench_cooldown}
 export TOOLS_PERF_CONCURRENCIES={bench_concurrencies}
 export TOOLS_PERF_WORKLOADS="{bench_workloads}"
 export TOOLS_PERF_COMPRESSION_WORKER_COUNT="{compression_worker_count}"
+export TOOLS_PERF_COMPRESSION_LEVEL="{compression_level}"
+export TOOLS_PERF_COMPRESSION_MIN_LENGTH="{compression_min_length}"
 FAILED=0
 {bench_lines}
 {pack_command} || exit 3
@@ -814,9 +885,22 @@ def vm_compat(quick: bool, run_dir: str | None) -> None:
 @vm.command("bench")
 @click.option("-w", "--workload", "workload_names", multiple=True)
 @click.option("-c", "--concurrency", "concs", multiple=True, type=int)
+@click.option("--duration", type=float, default=None)
+@click.option("--repeats", type=int, default=None)
+@click.option("--warmup", type=int, default=None)
 @click.option(
     "--compression-worker-count",
     type=click.IntRange(0, COMPRESSION_WORKER_COUNT_MAX),
+    default=None,
+)
+@click.option(
+    "--compression-level",
+    type=click.Choice(["fast", "recommend", "best"]),
+    default=None,
+)
+@click.option(
+    "--compression-min-length",
+    type=click.IntRange(min=0),
     default=None,
 )
 @click.option("--save-baseline", is_flag=True, default=False)
@@ -828,13 +912,37 @@ def vm_bench(
     run_dir: str | None,
     workload_names: tuple[str, ...],
     concs: tuple[int, ...],
+    duration: float | None,
+    repeats: int | None,
+    warmup: int | None,
     compression_worker_count: int | None,
+    compression_level: str | None,
+    compression_min_length: int | None,
     save_baseline: bool,
 ) -> None:
     """Run the HTTP bench matrix inside the VM (GIL/FT)."""
+    if quick and any(value is not None for value in (duration, repeats, warmup)):
+        raise click.UsageError(
+            "--duration, --repeats and --warmup cannot be used with --quick"
+        )
     settings = Settings.load()
     validate_compression_worker_count(compression_worker_count)
-    matrix = _resolve_vm_bench_matrix(settings, quick, workload_names, concs)
+    try:
+        compression_options = resolve_compression_options(
+            level=compression_level,
+            content_minimum_length=compression_min_length,
+        )
+    except ValueError as exc:
+        raise click.UsageError(str(exc)) from exc
+    matrix = _resolve_vm_bench_matrix(
+        settings,
+        quick,
+        workload_names,
+        concs,
+        duration=duration,
+        repeats=repeats,
+        warmup=warmup,
+    )
     the_run_dir = create_run_dir(settings, run_dir)
     ensure_vm(
         settings.vm_name,
@@ -857,6 +965,7 @@ def vm_bench(
             label=variant.label,
             variants=("base",),
             compression_worker_count=effective_worker_count,
+            compression_options=compression_options,
             quick=quick,
             loadgen="driver",
         )
@@ -881,6 +990,8 @@ def vm_bench(
         bench_concurrencies=",".join(str(c) for c in matrix.concurrencies),
         bench_workloads=",".join(w.name for w in matrix.workloads),
         compression_worker_count=effective_worker_count,
+        compression_level=compression_options.level.value,
+        compression_min_length=compression_options.content_minimum_length,
         bench_lines=bench_lines,
         pack_command=_guest_pack_command("bench", guest_run.root),
     )
@@ -894,6 +1005,7 @@ def vm_bench(
             expected_manifests,
             expected_keys,
             effective_worker_count,
+            compression_options,
         )
 
     run_result = _run_vm_script_and_fetch(
@@ -940,7 +1052,14 @@ def vm_bench(
         raise ToolError(failure)
     click.echo(f"vm bench done; summary: {the_run_dir / 'summary.md'}")
     custom_matrix = bool(
-        workload_names or concs or compression_worker_count is not None
+        workload_names
+        or concs
+        or duration is not None
+        or repeats is not None
+        or warmup is not None
+        or compression_worker_count is not None
+        or compression_level is not None
+        or compression_min_length is not None
     )
     if custom_matrix and not save_baseline:
         return

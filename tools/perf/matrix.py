@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.common.error import ToolError
-from tools.perf.config_gen import resolve_compression_worker_count
+from tools.perf.config_gen import CompressionOptions, resolve_compression_worker_count
 from tools.perf.workloads import Workload
 
 BENCH_MANIFEST_NAME = "matrix.json"
@@ -80,6 +80,7 @@ def bench_manifest_data(
     workloads: Sequence[str],
     concurrencies: Sequence[int],
     compression_worker_count: int | None,
+    compression_options: CompressionOptions | None = None,
     quick: bool,
     loadgen: str,
     duration: float,
@@ -88,12 +89,15 @@ def bench_manifest_data(
     cooldown: float,
     generated_at: str | None = None,
 ) -> dict[str, Any]:
+    effective_compression = compression_options or CompressionOptions()
     return {
         "label": label,
         "variants": list(variants),
         "workloads": list(workloads),
         "concurrencies": list(concurrencies),
         "worker_count": resolve_compression_worker_count(compression_worker_count),
+        "compression_level": effective_compression.level.value,
+        "compression_min_length": effective_compression.content_minimum_length,
         "quick": quick,
         "loadgen": loadgen,
         "duration": duration,
@@ -110,6 +114,7 @@ def bench_manifest_for_matrix(
     label: str,
     variants: Sequence[str],
     compression_worker_count: int | None,
+    compression_options: CompressionOptions | None = None,
     quick: bool,
     loadgen: str,
     generated_at: str | None = None,
@@ -120,6 +125,7 @@ def bench_manifest_for_matrix(
         workloads=[workload.name for workload in matrix.workloads],
         concurrencies=matrix.concurrencies,
         compression_worker_count=compression_worker_count,
+        compression_options=compression_options,
         quick=quick,
         loadgen=loadgen,
         duration=matrix.duration,

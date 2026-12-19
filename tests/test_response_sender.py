@@ -2,6 +2,7 @@ import gzip
 import sys
 import zlib
 
+import pytest
 from icecream import ic
 
 if sys.version_info >= (3, 14):
@@ -17,6 +18,7 @@ from asgi_webdav.constants import (
     DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
     DAVCompressLevel,
     DAVRangeType,
+    DAVResponseContentEncoding,
     DAVResponseContentRange,
 )
 from asgi_webdav.response import (
@@ -28,6 +30,7 @@ from asgi_webdav.response import (
     DAVSenderRaw,
     DAVSenderZstd,
 )
+from asgi_webdav.response.codecs import compression_level_for
 
 from .kits.asgi import ASGIFakeSend
 from .kits.common import get_bytes, get_generate_random_bytes
@@ -248,3 +251,46 @@ class TestCompressionSenderGzip(BaseTestCompressionSender):
 
     def get_decompress_content(self, bodys: list[bytes]) -> bytes:
         return gzip.decompress(b"".join(bodys))
+
+
+def test_compression_level_mapping() -> None:
+    expected = {
+        DAVCompressLevel.FAST: {
+            DAVResponseContentEncoding.GZIP: 1,
+            DAVResponseContentEncoding.DEFLATE: zlib.Z_BEST_SPEED,
+            DAVResponseContentEncoding.ZSTD: 1,
+        },
+        DAVCompressLevel.RECOMMEND: {
+            DAVResponseContentEncoding.GZIP: 4,
+            DAVResponseContentEncoding.DEFLATE: zlib.Z_DEFAULT_COMPRESSION,
+            DAVResponseContentEncoding.ZSTD: zstd.COMPRESSION_LEVEL_DEFAULT,
+        },
+        DAVCompressLevel.BEST: {
+            DAVResponseContentEncoding.GZIP: 9,
+            DAVResponseContentEncoding.DEFLATE: zlib.Z_BEST_COMPRESSION,
+            DAVResponseContentEncoding.ZSTD: 19,
+        },
+    }
+    for level, encodings in expected.items():
+        config = Config()
+        config.compression.level = level
+        response = DAVResponse(200, content=DECOMPRESS_CONTENT_1)
+        senders = (
+            DAVSenderGzip(config, response),
+            DAVSenderDeflate(config, response),
+            DAVSenderZstd(config, response),
+        )
+        actual = {
+            DAVResponseContentEncoding.GZIP: senders[0].compress_level,
+            DAVResponseContentEncoding.DEFLATE: senders[1].compress_level,
+            DAVResponseContentEncoding.ZSTD: senders[2].compress_level,
+        }
+        assert actual == encodings
+
+
+def test_compression_level_mapping_rejects_unsupported_encoding() -> None:
+    with pytest.raises(ValueError):
+        compression_level_for(
+            DAVCompressLevel.FAST,
+            DAVResponseContentEncoding.IDENTITY,
+        )

@@ -15,6 +15,20 @@ def _four_k_text() -> bytes:
     return (b"the quick brown fox jumps over the lazy dog\n" * 100)[:4096]
 
 
+def _sized_text(size: int) -> bytes:
+    phrase = b"the quick brown fox jumps over the lazy dog\n"
+    return (phrase * (size // len(phrase) + 1))[:size]
+
+
+def _sized_json(size: int) -> bytes:
+    prefix = b'{"data":"'
+    suffix = b'"}\n'
+    payload_length = size - len(prefix) - len(suffix)
+    phrase = b"asgi-webdav benchmark json fixture "
+    payload = (phrase * (payload_length // len(phrase) + 1))[:payload_length]
+    return prefix + payload + suffix
+
+
 def _sixty_four_m_text() -> bytes:
     return _four_k_text() * (64 * 1024 * 1024 // 4096)
 
@@ -66,6 +80,48 @@ def _managed_files() -> list[_FixtureSpec]:
             4096,
             "a0c8cc27c14399998a7d2cd64b7c5b2942c34e31240f3f543046a9415d98f2ef",
             _four_k_text,
+        ),
+        _FixtureSpec(
+            "512b.txt",
+            512,
+            "3b6a3fe34bdd42322cd8d5ef9caac6259e0c2ef134c2f0d91f94ed5644e6db56",
+            _constant(_sized_text(512)),
+        ),
+        _FixtureSpec(
+            "1k.txt",
+            1024,
+            "26b8bd25f3443272c3e7eecc6fecf03e0c13c6416646ff563037558a6be25945",
+            _constant(_sized_text(1024)),
+        ),
+        _FixtureSpec(
+            "2k.txt",
+            2048,
+            "26d874167aa31651a515b62445981bdb377f411eda2ca5ae40453f0ab7a03989",
+            _constant(_sized_text(2048)),
+        ),
+        _FixtureSpec(
+            "16k.txt",
+            16 * 1024,
+            "34645ae7b70b76b5240e672d998103923e9e989b5ce830b6f3e7253088eb4e57",
+            _constant(_sized_text(16 * 1024)),
+        ),
+        _FixtureSpec(
+            "64k.txt",
+            64 * 1024,
+            "adc1c9892fbff47c33a7f9c8979cd0dec85aedaea176cc40499b1ecd4c69daf0",
+            _constant(_sized_text(64 * 1024)),
+        ),
+        _FixtureSpec(
+            "4k.json",
+            4096,
+            "bf8da48970c161e08928aa9ddb8f8fbeb02855e99606d22a52745e47e3906a49",
+            _constant(_sized_json(4096)),
+        ),
+        _FixtureSpec(
+            "64k.json",
+            64 * 1024,
+            "efc39d23179f3fb9a58e3420c2d21f96cde6cb094b6cc26ec062a7e8bb4755d5",
+            _constant(_sized_json(64 * 1024)),
         ),
         _FixtureSpec(
             "64m.txt",

@@ -95,6 +95,17 @@ def test_comparison_helpers_cover_metric_paths_and_flat() -> None:
     assert metric_value(sample, "rps") == 100.0
     assert metric_value(sample, "p99") == 10.0
     assert metric_value(sample, "cpu_per_req") == 200.0
+    assert metric_value(sample, "compression_ratio") is None
+    sample.compression_ratio = 4.5
+    assert metric_value(sample, "compression_ratio") == 4.5
+    ratio_improved = compare_values(
+        "compression_ratio",
+        2.0,
+        3.0,
+        highlight_threshold=0.1,
+        fail_threshold=None,
+    )
+    assert ratio_improved.verdict == "improved"
     assert optional_float(None) is None
     assert optional_float("1.5") == 1.5
     assert round_optional(None, 3) is None

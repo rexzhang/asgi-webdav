@@ -28,6 +28,12 @@
         - Default perf benchmark worker_count to min(4, CPU cores - 1) when not specified explicitly
         - Support explicit -w/-c VM bench matrices plus duration-based get-64m-text-gzip-stream, and fix propfind-1-1000-gzip expected status 207
         - Record per-label matrix manifests, aggregate repeat errors/mismatches, fetch effective configs and guard run-dir reuse
+    - perf(compression): expose minimum content length and unify level mapping
+        - Make content_minimum_length configurable (default 1024) and centralize gzip/deflate/zstd level mapping
+        - Preserve the existing positional Compression worker_count argument and document threshold semantics
+    - perf(tools): add compression tuning matrix and ratio metrics
+        - Add compression level/min-length bench options, multi-encoding and threshold workloads, deterministic size/JSON fixtures, and compression_ratio metrics
+        - Add fixed threshold boundary workloads and zero-body-safe byte accounting; add VM timing overrides and tracked-only repo sync excluding private files
 - Template system:
     - feat: whole-server template system — configurable Jinja2 HTML templates for the directory browser, 401 error page, and admin pages
     - feat: `template_dir` config (env `WEBDAV_TEMPLATE_DIR`, CLI `--template-dir`) overrides bundled templates per file, with custom-dir-first resolution and bundled fallback

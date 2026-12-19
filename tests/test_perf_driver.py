@@ -36,7 +36,10 @@ def _response(
     first_byte_ms: float = 12.0,
     first_body_ms: float = 20.0,
     decodable_ms: float | None = None,
+    uncompressed_bytes: int | None = None,
 ) -> driver_module._ResponseRead:
+    if uncompressed_bytes is None and encoding in (b"", b"identity") and body:
+        uncompressed_bytes = len(body)
     return driver_module._ResponseRead(
         status,
         len(body),
@@ -44,6 +47,7 @@ def _response(
         first_byte_ms,
         first_body_ms,
         decodable_ms,
+        uncompressed_bytes,
     )
 
 
@@ -141,6 +145,70 @@ async def test_read_response_first_byte_before_body_and_keepalive() -> None:
     assert second.body_bytes == 0
 
 
+async def test_read_response_uncompressed_bytes_header_and_identity() -> None:
+    reader = asyncio.StreamReader()
+    reader.feed_data(
+        b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"
+        b"X-Uncompressed-Content-Length: 1234\r\nContent-Length: 10\r\n\r\n"
+        b"0123456789"
+    )
+    compressed = await driver_module._read_response(
+        reader,
+        no_body=False,
+        request_started=0.0,
+        decode_probe=False,
+        clock=lambda: 0.0,
+    )
+    assert compressed.uncompressed_bytes == 1234
+
+    reader = asyncio.StreamReader()
+    reader.feed_data(
+        b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"
+        b"X-Uncompressed-Content-Length: invalid\r\nContent-Length: 3\r\n\r\nabc"
+    )
+    invalid_header = await driver_module._read_response(
+        reader,
+        no_body=False,
+        request_started=0.0,
+        decode_probe=False,
+        clock=lambda: 0.0,
+    )
+    assert invalid_header.uncompressed_bytes is None
+
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+    identity = await driver_module._read_response(
+        reader,
+        no_body=False,
+        request_started=0.0,
+        decode_probe=False,
+        clock=lambda: 0.0,
+    )
+    assert identity.uncompressed_bytes == 5
+
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+    empty = await driver_module._read_response(
+        reader,
+        no_body=False,
+        request_started=0.0,
+        decode_probe=False,
+        clock=lambda: 0.0,
+    )
+    assert empty.uncompressed_bytes == 0
+
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"HTTP/1.1 200 OK\r\n\r\n")
+    head = await driver_module._read_response(
+        reader,
+        no_body=True,
+        request_started=0.0,
+        decode_probe=False,
+        clock=lambda: 0.0,
+    )
+    assert head.uncompressed_bytes == 0
+
+
 async def test_percentile_and_decode_probe_null_semantics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -188,6 +256,7 @@ async def test_worker_excludes_mismatches_and_keeps_expected_error_success(
     assert expected_error.mismatches == 0
     assert expected_error.lat_ms_p50 is not None
     assert expected_error.bytes_read == 4
+    assert expected_error.uncompressed_bytes == 4
 
     unexpected_error = await _run_fake(
         monkeypatch,
@@ -196,6 +265,54 @@ async def test_worker_excludes_mismatches_and_keeps_expected_error_success(
     )
     assert unexpected_error.errors == 1
     assert unexpected_error.lat_ms_p50 is None
+
+
+async def test_driver_uncompressed_bytes_aggregation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    known = await _run_fake(
+        monkeypatch,
+        _response(
+            HTTP_OK,
+            b"compressed",
+            b"gzip",
+            uncompressed_bytes=4096,
+        ),
+        _target(expected_status=HTTP_OK, expected_content_encoding=b"gzip"),
+    )
+    assert known.bytes_read == len(b"compressed")
+    assert known.uncompressed_bytes == 4096
+
+    unknown = await _run_fake(
+        monkeypatch,
+        _response(HTTP_OK, b"compressed", b"gzip"),
+        _target(expected_status=HTTP_OK, expected_content_encoding=b"gzip"),
+    )
+    assert unknown.uncompressed_bytes is None
+
+    responses = iter(
+        (
+            _response(HTTP_OK, b"", uncompressed_bytes=0),
+            _response(
+                HTTP_OK,
+                b"compressed",
+                b"gzip",
+                uncompressed_bytes=4096,
+            ),
+        )
+    )
+
+    async def fake_open(*args: Any, **kwargs: Any) -> tuple[Any, _Writer]:
+        return asyncio.StreamReader(), _Writer()
+
+    async def fake_read(*args: Any, **kwargs: Any) -> driver_module._ResponseRead:
+        return next(responses)
+
+    monkeypatch.setattr(asyncio, "open_connection", fake_open)
+    monkeypatch.setattr(driver_module, "_read_response", fake_read)
+    mixed = await driver_module._run_load(_target(expected_status=HTTP_OK), 1, None, 2)
+    assert mixed.bytes_read == len(b"compressed")
+    assert mixed.uncompressed_bytes == 4096
 
 
 async def test_driver_result_to_dict_keeps_null(
@@ -238,6 +355,7 @@ async def test_driver_result_to_dict_keeps_null(
     data = null_result.to_dict()
     assert data["lat_ms_p50"] is None
     assert data["first_byte_ms_p50"] is None
+    assert data["uncompressed_bytes"] is None
 
 
 async def test_driver_propfind_gzip_accepts_207_and_rejects_mismatches(

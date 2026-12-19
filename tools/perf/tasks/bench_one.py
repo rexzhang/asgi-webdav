@@ -17,7 +17,10 @@ import sys
 from pathlib import Path
 
 from tools.perf.bench import BenchContext, run_bench_for_interpreter
-from tools.perf.config_gen import resolve_compression_worker_count
+from tools.perf.config_gen import (
+    resolve_compression_options,
+    resolve_compression_worker_count,
+)
 from tools.perf.fixtures import ensure_fixtures
 from tools.perf.interpreters import probe_interpreter
 from tools.perf.matrix import BenchMatrix, validate_bench_matrix
@@ -88,6 +91,24 @@ def main(argv: list[str]) -> int:
             f"integer, got {raw_worker_count!r}: {exc}"
         )
         return 2
+    raw_compression_level = os.environ.get("TOOLS_PERF_COMPRESSION_LEVEL", "")
+    raw_compression_min_length = os.environ.get("TOOLS_PERF_COMPRESSION_MIN_LENGTH", "")
+    try:
+        explicit_min_length = (
+            int(raw_compression_min_length) if raw_compression_min_length else None
+        )
+        compression_options = resolve_compression_options(
+            level=raw_compression_level or None,
+            content_minimum_length=explicit_min_length,
+        )
+    except ValueError as exc:
+        print(
+            "bench_one: TOOLS_PERF_COMPRESSION_LEVEL/"
+            "TOOLS_PERF_COMPRESSION_MIN_LENGTH must be valid: "
+            f"level={raw_compression_level!r}, "
+            f"min_length={raw_compression_min_length!r}: {exc}"
+        )
+        return 2
     matrix = BenchMatrix(
         workloads=workloads,
         concurrencies=concurrencies,
@@ -107,6 +128,7 @@ def main(argv: list[str]) -> int:
         variants=("base",),
         matrix=matrix,
         compression_worker_count=compression_worker_count,
+        compression_options=compression_options,
         quick=quick,
     )
 

@@ -9,6 +9,7 @@ from asgi_webdav.config import (
     reinit_global_config,
 )
 from asgi_webdav.constants import (
+    DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
     DEFAULT_PASSWORD_ANONYMOUS,
     DEFAULT_PERMISSIONS,
     DEFAULT_USERNAME_ANONYMOUS,
@@ -49,6 +50,9 @@ def test_defalut_config() -> None:
 
     assert config.logging.enable is True
     assert config.logging.level == LoggingLevel.INFO
+    assert config.compression.content_minimum_length == (
+        DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
+    )
     assert config.template_dir is None
     assert config.template_failure_policy == "fallback"
 
@@ -87,6 +91,21 @@ def test_generate_config_from_dict_with_template_options() -> None:
 
     assert config.template_dir == "/custom/templates"
     assert config.template_failure_policy == "stop"
+
+
+def test_generate_config_from_dict_compression_minimum_length() -> None:
+    config = generate_config_from_dict(
+        {"compression": {"content_minimum_length": 4096}}
+    )
+    assert config.compression.content_minimum_length == 4096
+
+
+def test_generate_config_from_dict_compression_legacy_default() -> None:
+    config = generate_config_from_dict({"compression": {"level": "fast"}})
+    assert config.compression.level.value == "fast"
+    assert config.compression.content_minimum_length == (
+        DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
+    )
 
 
 def test_generate_config_from_file() -> None:

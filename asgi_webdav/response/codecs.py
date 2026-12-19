@@ -15,10 +15,36 @@ from asgi_webdav.constants import (
     COMPRESSION_OUTPUT_SEND_SIZE,
     COMPRESSION_WORKER_BATCH_SIZE,
     COMPRESSION_WORKER_FIRST_BATCH_SIZE,
+    DAVCompressLevel,
     DAVResponseBodyStream,
+    DAVResponseContentEncoding,
 )
 
 from .common import CompressorLike
+
+
+def compression_level_for(
+    level: DAVCompressLevel, encoding: DAVResponseContentEncoding
+) -> int:
+    if encoding is DAVResponseContentEncoding.GZIP:
+        if level is DAVCompressLevel.FAST:
+            return 1
+        if level is DAVCompressLevel.BEST:
+            return 9
+        return 4
+    if encoding is DAVResponseContentEncoding.DEFLATE:
+        if level is DAVCompressLevel.FAST:
+            return zlib.Z_BEST_SPEED
+        if level is DAVCompressLevel.BEST:
+            return zlib.Z_BEST_COMPRESSION
+        return zlib.Z_DEFAULT_COMPRESSION
+    if encoding is DAVResponseContentEncoding.ZSTD:
+        if level is DAVCompressLevel.FAST:
+            return 1
+        if level is DAVCompressLevel.BEST:
+            return 19
+        return zstd.COMPRESSION_LEVEL_DEFAULT
+    raise ValueError(f"unsupported compression encoding: {encoding!r}")
 
 
 class _ZlibCompressorAdapter:

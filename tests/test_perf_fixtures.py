@@ -1,7 +1,14 @@
 from __future__ import annotations
 
 import gzip
+import sys
+import zlib
 from pathlib import Path
+
+if sys.version_info >= (3, 14):
+    from compression import zstd
+else:
+    from backports import zstd  # type: ignore  # pragma: no cover
 
 from tools.perf import fixtures as fixtures_module
 
@@ -44,4 +51,26 @@ def test_incompressible_fixture_stays_incompressible(tmp_path: Path) -> None:
     fs_dir = fixtures_module.ensure_fixtures(tmp_path)
     data = (fs_dir / "1m-incompressible.txt").read_bytes()
     assert len(data) == 1 << 20
-    assert len(gzip.compress(data)) >= int(len(data) * 0.99)
+    compressed_sizes = (
+        len(gzip.compress(data)),
+        len(zlib.compress(data)),
+        len(zstd.ZstdCompressor().compress(data)),
+    )
+    assert all(size >= int(len(data) * 0.99) for size in compressed_sizes)
+
+
+def test_sized_and_json_fixtures_are_generated(tmp_path: Path) -> None:
+    fs_dir = fixtures_module.ensure_fixtures(tmp_path)
+    expected_sizes = {
+        "512b.txt": 512,
+        "1k.txt": 1024,
+        "2k.txt": 2048,
+        "16k.txt": 16 * 1024,
+        "64k.txt": 64 * 1024,
+        "4k.json": 4096,
+        "64k.json": 64 * 1024,
+    }
+    for name, size in expected_sizes.items():
+        data = (fs_dir / name).read_bytes()
+        assert len(data) == size
+    assert (fs_dir / "4k.json").read_bytes().startswith(b'{"data":"')

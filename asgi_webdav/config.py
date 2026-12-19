@@ -12,6 +12,7 @@ from dataclass_wizard import EnvWizard, JSONWizard
 
 from asgi_webdav.cache import DAVCacheType
 from asgi_webdav.constants import (
+    DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
     DEFAULT_COMPRESSION_WORKER_COUNT,
     DEFAULT_FILENAME_CONTENT_TYPE_MAPPING,
     DEFAULT_HTTP_BASIC_AUTH_CACHE_TIMEOUT,
@@ -24,6 +25,7 @@ from asgi_webdav.constants import (
     AppEntryParameters,
     DAVCompressLevel,
     LoggingLevel,
+    validate_compression_content_minimum_length,
     validate_compression_worker_count,
 )
 
@@ -127,9 +129,11 @@ class Compression:
 
     content_type_user_rule: str = ""
     worker_count: int = DEFAULT_COMPRESSION_WORKER_COUNT
+    content_minimum_length: int = DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
 
     def __post_init__(self) -> None:
         validate_compression_worker_count(self.worker_count)
+        validate_compression_content_minimum_length(self.content_minimum_length)
 
 
 @dataclass

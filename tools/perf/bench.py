@@ -14,6 +14,7 @@ from typing import Any
 import click
 
 from tools.perf.config_gen import (
+    CompressionOptions,
     build_config_dict,
     config_to_toml,
     fs_uri_for,
@@ -42,6 +43,10 @@ def _optional_float(value: object) -> float | None:
     return None if value is None else float(value)  # type: ignore[arg-type]
 
 
+def _optional_int(value: object) -> int | None:
+    return None if value is None else int(value)  # type: ignore[call-overload]
+
+
 BenchSampleKey = tuple[str, str, str, int]
 
 
@@ -67,6 +72,9 @@ class BenchSample:
     decodable_ms_p50: float | None = None
     decodable_ms_p99: float | None = None
     mismatches: int = 0  # total mismatches across all effective repeats
+    bytes_read: int | None = None
+    uncompressed_bytes: int | None = None
+    compression_ratio: float | None = None
 
     @property
     def key(self) -> BenchSampleKey:
@@ -94,6 +102,9 @@ class BenchSample:
             "decodable_ms_p50": _round_optional(self.decodable_ms_p50, 3),
             "decodable_ms_p99": _round_optional(self.decodable_ms_p99, 3),
             "mismatches": self.mismatches,
+            "bytes_read": self.bytes_read,
+            "uncompressed_bytes": self.uncompressed_bytes,
+            "compression_ratio": _round_optional(self.compression_ratio, 4),
         }
 
     @classmethod
@@ -120,6 +131,9 @@ class BenchSample:
             decodable_ms_p50=_optional_float(item.get("decodable_ms_p50")),
             decodable_ms_p99=_optional_float(item.get("decodable_ms_p99")),
             mismatches=int(raw_mismatches) if raw_mismatches is not None else 0,
+            bytes_read=_optional_int(item.get("bytes_read")),
+            uncompressed_bytes=_optional_int(item.get("uncompressed_bytes")),
+            compression_ratio=_optional_float(item.get("compression_ratio")),
         )
 
 
@@ -185,6 +199,16 @@ def bench_one_combo(
     median = min(effective, key=lambda item: abs(item["rps"] - median_rps))
     total_errors = sum(int(item.get("errors", 0) or 0) for item in effective)
     total_mismatches = sum(int(item.get("mismatches", 0) or 0) for item in effective)
+    bytes_read = _optional_int(median.get("bytes_read"))
+    uncompressed_bytes = _optional_int(median.get("uncompressed_bytes"))
+    compression_ratio = (
+        uncompressed_bytes / bytes_read
+        if bytes_read is not None
+        and bytes_read > 0
+        and uncompressed_bytes is not None
+        and uncompressed_bytes > 0
+        else None
+    )
     sample = BenchSample(
         interpreter=interp.label,
         variant=variant,
@@ -206,6 +230,9 @@ def bench_one_combo(
         decodable_ms_p50=_optional_float(median.get("decodable_ms_p50")),
         decodable_ms_p99=_optional_float(median.get("decodable_ms_p99")),
         mismatches=total_mismatches,
+        bytes_read=bytes_read,
+        uncompressed_bytes=uncompressed_bytes,
+        compression_ratio=compression_ratio,
     )
     (combos_dir / "sample.json").write_text(
         json.dumps(sample.to_dict(), indent=2) + "\n", encoding="utf-8"
@@ -220,14 +247,17 @@ def run_bench_for_interpreter(
     matrix: BenchMatrix,
     *,
     compression_worker_count: int | None = None,
+    compression_options: CompressionOptions | None = None,
     quick: bool = False,
 ) -> None:
     effective_worker_count = resolve_compression_worker_count(compression_worker_count)
+    effective_compression = compression_options or CompressionOptions()
     manifest = bench_manifest_for_matrix(
         matrix,
         label=interp.label,
         variants=variants,
         compression_worker_count=effective_worker_count,
+        compression_options=effective_compression,
         quick=quick,
         loadgen=ctx.loadgen,
     )
@@ -239,6 +269,7 @@ def run_bench_for_interpreter(
             variant,
             fixtures_fs_uri=fs_uri_for(ctx.settings.fixtures_dir),
             compression_worker_count=effective_worker_count,
+            compression_options=effective_compression,
         )
         config_text = config_to_toml(config)
         config_path = ctx.run_dir / "bench" / interp.label / f"config-{variant}.toml"

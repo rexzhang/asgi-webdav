@@ -388,24 +388,28 @@ More detail, please see howto.
 | enable                 | bool             | `true`        | v1.6    | -                                 |
 | enable_gzip            | bool             | `true`        | v0.5    | -                                 |
 | enable_zstd            | bool             | `true`        | v0.5    | -                                 |
+| enable_deflate         | bool             | `true`        | v0.5    | -                                 |
 | level                  | DAVCompressLevel | `"recommend"` | v0.5    | `"fast"`/`"recommend"`/`"best"`   |
 | content_type_user_rule | str              | `""`          | v0.5    | `"^application/xml$&#124;^text/"` |
+| content_minimum_length | int              | `1024`        | v2.4    | `4096`                            |
 | worker_count           | int              | `2`           | v2.4    | `0`/`1`/`2`                       |
 
 `worker_count` limits the number of compression jobs running concurrently in the per-event-loop compression worker pool. The default `2` moves eligible large response compression off the event loop while allowing two responses to compress concurrently. Small responses are still compressed synchronously. Set `0` to disable worker offload while keeping response compression; set `compression.enable` to `false` to disable compression itself. Accepted values are integers from 0 to 64.
+
+`content_minimum_length` is the minimum known response length in bytes eligible for compression when identity is acceptable. Responses with a known length below this value are sent as identity; equal or larger lengths are eligible. When identity is not acceptable (for example `identity;q=0`) or the length is unknown, this threshold does not force identity. Media-type rules and compression worker-pool behavior are governed by their own settings. Set it to `0` to allow every non-empty eligible response; accepted values are integers from 0 upward.
 
 Values greater than 1 allow different responses to be compressed in parallel, but never compress a single response stream in parallel. Adjust `worker_count` according to the available CPU cores, leaving headroom for the event loop and other work; a practical starting point is CPU cores minus one. Multi-process or multi-event-loop deployments can create one pool per event loop. The performance benchmark tool uses `min(4, CPU cores - 1)` as its default when `worker_count` is not specified explicitly. Without ASGI lifespan state support, compression falls back to synchronous execution.
 
 #### `CompressLevel` Object
 
 - Introduced in 0.5
-- Last updated in 1.7
+- Last updated in 2.4
 
-| DAVCompressLevel | Gzip Level | Zstd Level |
-| ---------------- | ---------- | ---------- |
-| fast             | 1          | 1          |
-| recommend        | 4          | 3          |
-| best             | 9          | 19         |
+| DAVCompressLevel | Gzip Level | Deflate Level | Zstd Level |
+| ---------------- | ---------- | ------------- | ---------- |
+| fast             | 1          | 1             | 1          |
+| recommend        | 4          | zlib default  | 3          |
+| best             | 9          | 9             | 19         |
 
 ### `CORS` Object
 

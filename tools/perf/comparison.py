@@ -12,6 +12,7 @@ METRIC_IMPROVES_WITH_HIGHER: dict[str, bool] = {
     "rps": True,
     "p99": False,
     "cpu_per_req": False,
+    "compression_ratio": True,
 }
 
 
@@ -37,6 +38,8 @@ def metric_value(sample: BenchSample, metric: str) -> float | None:
         return sample.rps
     if metric == "p99":
         return sample.lat_ms_p99
+    if metric == "compression_ratio":
+        return sample.compression_ratio
     requests = sample.requests or 1
     return sample.server_cpu_s / requests * 1000.0
 
