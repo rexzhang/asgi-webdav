@@ -1,4 +1,5 @@
 import json
+import logging
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from asgi_webdav.constants import AppEntryParameters, DevMode
 from asgi_webdav.exceptions import DAVExceptionProviderInitFailed
 from asgi_webdav.middleware.cors import ASGIMiddlewareCORS
 from asgi_webdav.response import CompressionLifespanWrapper, DAVResponse
+from asgi_webdav.runtime import RUNTIME_LOG_PREFIX
 from asgi_webdav.server import DAVApp, convert_aep_to_uvicorn_kwargs, get_asgi_app
 from asgi_webdav.template import _BUNDLED_TEMPLATES_DIR
 
@@ -416,6 +418,68 @@ def test_get_asgi_app_sentry_import_error(
     app = app.app
     assert isinstance(app, ASGIMiddlewareStaticFile)
     assert isinstance(app.app, DAVApp)
+
+
+async def test_compression_lifespan_wrapper_logs_runtime_on_startup(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = generate_config_from_dict({"compression": {"enable": False}})
+    forwarded: list[str] = []
+
+    async def fake_app(scope: Any, receive: Any, send: Any) -> None:
+        forwarded.append(scope["type"])
+
+    wrapper = CompressionLifespanWrapper(fake_app, config)
+    caplog.set_level(logging.INFO, logger="asgi_webdav.runtime")
+    messages = iter(
+        [
+            {"type": "lifespan.startup"},
+            {"type": "lifespan.shutdown"},
+        ]
+    )
+
+    async def receive() -> dict[str, Any]:
+        return next(messages)
+
+    async def send(message: dict[str, Any]) -> None:
+        pass
+
+    await wrapper({"type": "lifespan"}, receive, send)
+    runtime_logs = [
+        record.getMessage()
+        for record in caplog.records
+        if RUNTIME_LOG_PREFIX in record.getMessage()
+    ]
+    assert len(runtime_logs) == 1
+    assert forwarded == []
+
+
+async def test_compression_lifespan_wrapper_logs_runtime_once_on_request(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = generate_config_from_dict({"compression": {"enable": False}})
+    forwarded: list[str] = []
+
+    async def fake_app(scope: Any, receive: Any, send: Any) -> None:
+        forwarded.append(scope["type"])
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        pass
+
+    wrapper = CompressionLifespanWrapper(fake_app, config)
+    caplog.set_level(logging.INFO, logger="asgi_webdav.runtime")
+    await wrapper({"type": "http"}, receive, send)
+    await wrapper({"type": "http"}, receive, send)
+    runtime_logs = [
+        record.getMessage()
+        for record in caplog.records
+        if RUNTIME_LOG_PREFIX in record.getMessage()
+    ]
+    assert len(runtime_logs) == 1
+    assert forwarded == ["http", "http"]
 
 
 # --- convert_aep_to_uvicorn_kwargs

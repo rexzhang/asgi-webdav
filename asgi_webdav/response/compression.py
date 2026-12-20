@@ -39,6 +39,7 @@ from asgi_webdav.constants import (
     DAVResponseContentEncoding,
     DAVSenderName,
 )
+from asgi_webdav.runtime import log_runtime_info
 
 from .common import (
     get_header,
@@ -230,6 +231,12 @@ class CompressionLifespanWrapper:
     ) -> None:
         self.app = app
         self._config = config
+        self._runtime_logged = False
+
+    def _log_runtime_once(self) -> None:
+        if not self._runtime_logged:
+            self._runtime_logged = True
+            log_runtime_info()
 
     async def __call__(
         self,
@@ -238,6 +245,7 @@ class CompressionLifespanWrapper:
         send: ASGISendCallable,
     ) -> None:
         if scope["type"] != "lifespan":
+            self._log_runtime_once()
             await self.app(scope, receive, send)
             return
 
@@ -251,6 +259,7 @@ class CompressionLifespanWrapper:
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
+                self._log_runtime_once()
                 state = scope.get("state")
                 try:
                     if compression.enable and compression.worker_count > 0:

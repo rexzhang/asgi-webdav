@@ -101,6 +101,8 @@
 
 `vm compat` / `vm bench` 的结果经 `limactl cp` 取回并以二进制方式合并进同一 run 目录（标签带 `-lima` 后缀），`--run-dir` 可把多腿结果合并到一次 run；`.log.gz` 原样保留，合并后残留的原始 `.log` 会兜底归档为 `.log.gz`。本地 `vm-fetch` 目录与临时 `vm-fetch-*.tgz` 在成功和失败路径都会清理，guest 的 `vm-results` 由下一轮覆盖。`vm compat`、`vm bench`、`vm perf` 开始前会在 guest 检查并同步所需 venv，依赖缺失或同步失败会中止测试；VM 代码来源仍需先执行 `vm sync-repo`。
 
+解释器探测会在导入可选依赖（含 LDAP 的 `bonsai`）之后读取最终 GIL 状态；若 FT 构建在导入后 GIL 被重新启用，`compat` 汇总会在 `gil_enabled` 列标记 `GIL-REOPENED`，`preflight` 也会输出该标记。被测服务启动时会记录一行 `Runtime: python=... free_threaded=... gil_enabled=...`，`compat` 从 `.log` 或归档后的 `.log.gz` 采集，并仅将 `gil_enabled` 与探针结果交叉校验；不一致时错误详情同时包含服务端与探针的 `free_threaded`/`gil_enabled` 值，日志缺少 Runtime 行时按未知处理且不判失败。PUT 冒烟会对写入后的 `/fs/put-4k.bin` 与 `/fs/put-stress.bin` 回读校验状态码、`Content-Length` 头（结果中的 `content_length` 记录该头值）和响应内容，非 `2xx` 状态类或内容校验失败按 workload 合计只增加 1 个 error。服务器就绪探测要求带 Basic 认证的 `OPTIONS /` 返回 200、包含 `DAV: 1` 与 `Allow: ...OPTIONS...` 且响应体为空。
+
 ### `TOOLS_PERF_*` 环境变量（repo 根 `.env` > 进程环境 > 默认值）
 
 | 变量                                                      | 默认                                                 | 说明                                   |

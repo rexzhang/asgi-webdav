@@ -53,7 +53,11 @@ from tools.perf.config_gen import (
 )
 from tools.perf.envsync import sync_host_venv
 from tools.perf.fixtures import ensure_fixtures
-from tools.perf.interpreters import Interpreter, discover_interpreters
+from tools.perf.interpreters import (
+    GIL_REOPENED_MARKER,
+    Interpreter,
+    discover_interpreters,
+)
 from tools.perf.loadgen import (
     resolve_loadgen,
     validate_driver_only_loadgen,
@@ -126,6 +130,7 @@ def preflight(labels: tuple[str, ...]) -> None:
         state = "READY" if interp.available else "SKIP"
         reason = f" ({interp.reason})" if interp.reason else ""
         ft = " ft" if interp.free_threaded else ""
+        gil_reopened = f" {GIL_REOPENED_MARKER}" if interp.gil_reopened else ""
         sampling = ""
         if interp.available and interp.profiling_pkg:
             sampling = (
@@ -135,7 +140,7 @@ def preflight(labels: tuple[str, ...]) -> None:
             )
         click.echo(
             f"  [{state}] {interp.label:8s} {interp.version:10s}{ft}"
-            f"{sampling}{reason}"
+            f"{gil_reopened}{sampling}{reason}"
         )
     found = vm_instance(settings.vm_name, timeout=PROBE_TIMEOUT)
     click.echo(f"  vm {settings.vm_name}: {found[1] if found else 'not created'}")

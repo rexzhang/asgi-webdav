@@ -36,6 +36,9 @@
     - fix(tools): guard perf runs against invalid baselines and stale venvs
         - require complete expected VM bench samples before auto-saving a baseline and fail the command on incomplete runs
         - hold a macOS caffeinate assertion during measurements and sync host/VM venv dependencies before each run
+    - fix(tools): validate perf GIL state and PUT smoke content
+        - Probe interpreters after optional imports, report GIL-REOPENED, record server startup runtime GIL state, and cross-check server gil_enabled against the probe
+        - Verify PUT smoke bytes and Content-Length header on read-back, count one validation error per workload, and validate OPTIONS readiness headers
     - chore(tools): remove the FT+JIT performance leg and JIT control pass
         - Drop the FT+JIT VM variant and nojit A/B control from bench/compat/setup, JIT detection and metadata from interpreter probes, and the nogil+jit py-versions axis
         - Prune JIT samples and metadata from the rolling baseline snapshot

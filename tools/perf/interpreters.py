@@ -8,10 +8,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from asgi_webdav.runtime import is_gil_reopened
 from tools.common.env import REPO_ROOT
 from tools.common.error import ToolError
 from tools.common.proc import run_argv
 from tools.perf.settings import PROBE_TIMEOUT, Settings, scrub_child_env
+
+GIL_REOPENED_MARKER = "GIL-REOPENED"
 
 
 @dataclass
@@ -25,8 +28,14 @@ class Interpreter:
     uvloop: bool = False
     httptools: bool = False
     profiling_pkg: bool = False
+    bonsai: bool = False
+    gil_enabled_before_imports: bool | None = None
     env_extra: dict[str, str] = field(default_factory=dict)
     reason: str = ""
+
+    @property
+    def gil_reopened(self) -> bool:
+        return is_gil_reopened(self.free_threaded, self.gil_enabled)
 
     def to_meta(self) -> dict[str, Any]:
         return {
@@ -36,30 +45,46 @@ class Interpreter:
             "version": self.version,
             "free_threaded": self.free_threaded,
             "gil_enabled": self.gil_enabled,
+            "gil_enabled_before_imports": self.gil_enabled_before_imports,
+            "gil_reopened": self.gil_reopened,
             "uvloop": self.uvloop,
             "httptools": self.httptools,
             "profiling_pkg": self.profiling_pkg,
+            "bonsai": self.bonsai,
             "env_extra": self.env_extra,
             "reason": self.reason,
         }
 
 
-_PROBE_SCRIPT = """
+PROBE_IMPORTS: tuple[str, ...] = (
+    "aiofiles",
+    "uvloop",
+    "httptools",
+    "uvicorn",
+    "profiling.sampling",
+    "bonsai",
+)
+
+_PROBE_SCRIPT = f"""
 import json, sys, sysconfig
-data = {
+data = {{
     "version": sys.version.split()[0],
     "free_threaded": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
-}
+}}
 try:
-    data["gil_enabled"] = sys._is_gil_enabled()
+    data["gil_enabled_before_imports"] = sys._is_gil_enabled()
 except Exception:
-    data["gil_enabled"] = None
-for name in ("aiofiles", "uvloop", "httptools", "uvicorn", "profiling.sampling"):
+    data["gil_enabled_before_imports"] = None
+for name in {PROBE_IMPORTS!r}:
     try:
         __import__(name)
         data[name.replace(".", "_")] = True
     except Exception:
         data[name.replace(".", "_")] = False
+try:
+    data["gil_enabled"] = sys._is_gil_enabled()
+except Exception:
+    data["gil_enabled"] = None
 print(json.dumps(data))
 """
 
@@ -95,9 +120,12 @@ def probe_interpreter(
     interp.free_threaded = bool(data.get("free_threaded"))
     gil_enabled = data.get("gil_enabled")
     interp.gil_enabled = None if gil_enabled is None else bool(gil_enabled)
+    gil_before = data.get("gil_enabled_before_imports")
+    interp.gil_enabled_before_imports = None if gil_before is None else bool(gil_before)
     interp.uvloop = bool(data.get("uvloop"))
     interp.httptools = bool(data.get("httptools"))
     interp.profiling_pkg = bool(data.get("profiling_sampling"))
+    interp.bonsai = bool(data.get("bonsai"))
     return interp
 
 

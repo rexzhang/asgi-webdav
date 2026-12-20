@@ -15,6 +15,10 @@ from tools.perf.settings import scrub_child_env
 
 READY_TIMEOUT = 30.0
 BASIC_AUTH_VALUE = "Basic dXNlcm5hbWU6cGFzc3dvcmQ="  # username:password
+DAV_HEADER = "DAV"
+ALLOW_HEADER = "Allow"
+OPTIONS_METHOD = "OPTIONS"
+DAV_CLASS_READ_ONLY = "1"
 
 
 def _free_port() -> int:
@@ -35,16 +39,36 @@ def parse_cputime(text: str) -> float:
 
 
 def _probe_ready(port: int) -> bool:
-    response: http.client.HTTPResponse | None = None
+    conn: http.client.HTTPConnection | None = None
     try:
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.5)
-        conn.request("OPTIONS", "/", headers={"Authorization": BASIC_AUTH_VALUE})
+        conn.request(
+            OPTIONS_METHOD,
+            "/",
+            headers={"Authorization": BASIC_AUTH_VALUE},
+        )
         response = conn.getresponse()
-        response.read()
-        conn.close()
-    except OSError:
+        status = response.status
+        dav_header = response.getheader(DAV_HEADER)
+        allow_header = response.getheader(ALLOW_HEADER)
+        body = response.read()
+    except (OSError, http.client.HTTPException, ValueError):
         return False
-    return response is not None and response.status == 200
+    finally:
+        if conn is not None:
+            conn.close()
+
+    if status != 200 or body:
+        return False
+    dav_classes = {
+        item.strip() for item in (dav_header or "").split(",") if item.strip()
+    }
+    if DAV_CLASS_READ_ONLY not in dav_classes:
+        return False
+    allowed_methods = {
+        item.strip().upper() for item in (allow_header or "").split(",") if item.strip()
+    }
+    return OPTIONS_METHOD in allowed_methods
 
 
 class ServerHandle:
