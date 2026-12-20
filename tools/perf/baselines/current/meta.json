@@ -2,9 +2,12 @@
   "interpreters": [
     {
       "available": true,
+      "bonsai": true,
       "env_extra": {},
       "free_threaded": false,
       "gil_enabled": true,
+      "gil_enabled_before_imports": true,
+      "gil_reopened": false,
       "httptools": true,
       "label": "py314",
       "path": "/Users/rex/p/asgi-webdav/.venv314/bin/python",
@@ -15,9 +18,12 @@
     },
     {
       "available": true,
+      "bonsai": true,
       "env_extra": {},
       "free_threaded": false,
       "gil_enabled": true,
+      "gil_enabled_before_imports": true,
+      "gil_reopened": false,
       "httptools": true,
       "label": "py315",
       "path": "/Users/rex/p/asgi-webdav/.venv/bin/python",
@@ -29,8 +35,8 @@
   ],
   "platform": "darwin",
   "project": {
-    "git_commit": "cdcbca5aef483fc908d8e757df0d442a8e3e55e3",
-    "git_describe": "v2.3.0-14-gcdcbca5",
+    "git_commit": "e792e8160d43d8238d65a33448c1e7e9cd64ddaa",
+    "git_describe": "v2.3.0-28-ge792e81",
     "git_dirty": false,
     "project_version": "2.3.0"
   },
@@ -47,5 +53,5 @@
     "repeats": 5,
     "warmup": 1
   },
-  "timestamp": "2026-12-18T13:17:17+08:00"
+  "timestamp": "2026-12-20T16:15:28+08:00"
 }

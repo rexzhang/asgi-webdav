@@ -1,9 +1,12 @@
 {
   "probe": {
     "available": true,
+    "bonsai": true,
     "env_extra": {},
     "free_threaded": true,
-    "gil_enabled": false,
+    "gil_enabled": true,
+    "gil_enabled_before_imports": false,
+    "gil_reopened": true,
     "httptools": true,
     "label": "py315t-lima",
     "path": "/home/rex.guest/venv-py315t/bin/python",
@@ -15,45 +18,54 @@
   "pytest": {
     "exit_code": 0,
     "failed": 0,
-    "passed": 740,
-    "tail": "t_response_sender.py:155: RuntimeWarning: Failed to access the underlying source code for analysis. Was ic() invoked in a REPL (e.g. from the command line), a frozen application (e.g. packaged with PyInstaller), or did the underlying source code change during execution?\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n740 passed, 1 skipped, 1 xfailed, 128 warnings in 3.24s\n"
+    "passed": 1037,
+    "tail": "t/venv-py315t/lib/python3.15t/site-packages/asyncssh/crypto/misc.py:36: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n    PyCAPublicKey = Union[dsa.DSAPublicKey, rsa.RSAPublicKey,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n1037 passed, 1 skipped, 1 xfailed, 3 warnings in 5.04s\n"
   },
   "smoke": {
     "event_loop": "uvloop",
     "get-4k": {
       "errors": 0,
-      "requests": 22733,
+      "requests": 20955,
       "status_counts": {
-        "2xx": 22733
+        "2xx": 20955
       }
     },
     "options": {
       "errors": 0,
-      "requests": 97180,
+      "requests": 94258,
       "status_counts": {
-        "2xx": 97180
+        "2xx": 94258
       }
     },
     "propfind-1-100": {
       "errors": 0,
-      "requests": 611,
+      "requests": 1197,
       "status_counts": {
-        "2xx": 611
+        "2xx": 1197
       }
     },
     "put-4k": {
+      "content_length": 4096,
+      "content_verified": true,
       "errors": 0,
-      "requests": 25591,
+      "requests": 22932,
       "status_counts": {
-        "2xx": 25591
+        "2xx": 22932
       }
     },
     "put-stress": {
+      "content_length": 4096,
+      "content_verified": true,
       "errors": 0,
-      "requests": 20025,
+      "requests": 22601,
       "status_counts": {
-        "2xx": 20025
+        "2xx": 22601
       }
+    },
+    "server_runtime": {
+      "free_threaded": true,
+      "gil_enabled": true,
+      "python": "3.15.0"
     }
   }
 }

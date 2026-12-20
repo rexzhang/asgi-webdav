@@ -1,9 +1,12 @@
 {
   "probe": {
     "available": false,
+    "bonsai": false,
     "env_extra": {},
     "free_threaded": false,
     "gil_enabled": null,
+    "gil_enabled_before_imports": null,
+    "gil_reopened": false,
     "httptools": false,
     "label": "py315t",
     "path": "/Users/rex/p/asgi-webdav",

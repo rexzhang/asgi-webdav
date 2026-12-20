@@ -1,9 +1,12 @@
 {
   "probe": {
     "available": true,
+    "bonsai": true,
     "env_extra": {},
     "free_threaded": false,
     "gil_enabled": true,
+    "gil_enabled_before_imports": true,
+    "gil_reopened": false,
     "httptools": true,
     "label": "py315",
     "path": "/Users/rex/p/asgi-webdav/.venv/bin/python",
@@ -15,45 +18,54 @@
   "pytest": {
     "exit_code": 0,
     "failed": 0,
-    "passed": 741,
-    "tail": "......................................... [ 67%]\n........................................................................ [ 77%]\n........................................................................ [ 87%]\n........................................................................ [ 97%]\n.................x....                                                   [100%]\n741 passed, 1 xfailed in 6.16s\n"
+    "passed": 1038,
+    "tail": "....................................... [ 76%]\n........................................................................ [ 83%]\n........................................................................ [ 90%]\n........................................................................ [ 97%]\n..........................x....                                          [100%]\n1038 passed, 1 xfailed in 11.16s\n"
   },
   "smoke": {
     "event_loop": "uvloop",
     "get-4k": {
       "errors": 0,
-      "requests": 21809,
+      "requests": 19579,
       "status_counts": {
-        "2xx": 21809
+        "2xx": 19579
       }
     },
     "options": {
       "errors": 0,
-      "requests": 58795,
+      "requests": 57289,
       "status_counts": {
-        "2xx": 58795
+        "2xx": 57289
       }
     },
     "propfind-1-100": {
       "errors": 0,
-      "requests": 836,
+      "requests": 1682,
       "status_counts": {
-        "2xx": 836
+        "2xx": 1682
       }
     },
     "put-4k": {
+      "content_length": 4096,
+      "content_verified": true,
       "errors": 0,
-      "requests": 23521,
+      "requests": 21782,
       "status_counts": {
-        "2xx": 23521
+        "2xx": 21782
       }
     },
     "put-stress": {
+      "content_length": 4096,
+      "content_verified": true,
       "errors": 0,
-      "requests": 24998,
+      "requests": 23993,
       "status_counts": {
-        "2xx": 24998
+        "2xx": 23993
       }
+    },
+    "server_runtime": {
+      "free_threaded": false,
+      "gil_enabled": true,
+      "python": "3.15.3"
     }
   }
 }

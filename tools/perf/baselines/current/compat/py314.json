@@ -1,9 +1,12 @@
 {
   "probe": {
     "available": true,
+    "bonsai": true,
     "env_extra": {},
     "free_threaded": false,
     "gil_enabled": true,
+    "gil_enabled_before_imports": true,
+    "gil_reopened": false,
     "httptools": true,
     "label": "py314",
     "path": "/Users/rex/p/asgi-webdav/.venv314/bin/python",
@@ -15,45 +18,54 @@
   "pytest": {
     "exit_code": 0,
     "failed": 0,
-    "passed": 741,
-    "tail": "rex/p/asgi-webdav/.venv314/lib/python3.14/site-packages/asyncssh/crypto/misc.py:36: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n    PyCAPublicKey = Union[dsa.DSAPublicKey, rsa.RSAPublicKey,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n741 passed, 1 xfailed, 2 warnings in 5.82s\n"
+    "passed": 1038,
+    "tail": "x/p/asgi-webdav/.venv314/lib/python3.14/site-packages/asyncssh/crypto/misc.py:36: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n    PyCAPublicKey = Union[dsa.DSAPublicKey, rsa.RSAPublicKey,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n1038 passed, 1 xfailed, 2 warnings in 11.38s\n"
   },
   "smoke": {
     "event_loop": "uvloop",
     "get-4k": {
       "errors": 0,
-      "requests": 22554,
+      "requests": 20392,
       "status_counts": {
-        "2xx": 22554
+        "2xx": 20392
       }
     },
     "options": {
       "errors": 0,
-      "requests": 57166,
+      "requests": 60870,
       "status_counts": {
-        "2xx": 57166
+        "2xx": 60870
       }
     },
     "propfind-1-100": {
       "errors": 0,
-      "requests": 838,
+      "requests": 1662,
       "status_counts": {
-        "2xx": 838
+        "2xx": 1662
       }
     },
     "put-4k": {
+      "content_length": 4096,
+      "content_verified": true,
       "errors": 0,
-      "requests": 23763,
+      "requests": 23629,
       "status_counts": {
-        "2xx": 23763
+        "2xx": 23629
       }
     },
     "put-stress": {
+      "content_length": 4096,
+      "content_verified": true,
       "errors": 0,
-      "requests": 23633,
+      "requests": 23835,
       "status_counts": {
-        "2xx": 23633
+        "2xx": 23835
       }
+    },
+    "server_runtime": {
+      "free_threaded": false,
+      "gil_enabled": true,
+      "python": "3.14.11"
     }
   }
 }

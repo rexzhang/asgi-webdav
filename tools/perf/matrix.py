@@ -10,11 +10,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tools.common.error import ToolError
-from tools.perf.config_gen import CompressionOptions, resolve_compression_worker_count
 from tools.perf.workloads import Workload
+
+if TYPE_CHECKING:
+    from tools.perf.config_gen import CompressionOptions
 
 BENCH_MANIFEST_NAME = "matrix.json"
 GENERATED_AT_KEY = "generated_at"
@@ -89,6 +91,11 @@ def bench_manifest_data(
     cooldown: float,
     generated_at: str | None = None,
 ) -> dict[str, Any]:
+    from tools.perf.config_gen import (
+        CompressionOptions,
+        resolve_compression_worker_count,
+    )
+
     effective_compression = compression_options or CompressionOptions()
     return {
         "label": label,
