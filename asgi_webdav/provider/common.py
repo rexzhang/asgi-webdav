@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import mimetypes
 import urllib.parse
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 from logging import getLogger
+from types import MappingProxyType
 from typing import Any
 from uuid import UUID
 
 from asgi_webdav.config import Config
 from asgi_webdav.constants import (
+    DEFAULT_PROVIDER_MAX_DEPTH,
     DAVDepth,
     DAVLockObj,
     DAVMethod,
@@ -22,8 +25,16 @@ from asgi_webdav.constants import (
     DAVResponseContentRange,
     DAVResponseContentType,
 )
-from asgi_webdav.exceptions import DAVCodingError, DAVException
-from asgi_webdav.helpers import receive_all_data_in_one_call
+from asgi_webdav.exceptions import (
+    DAVCodingError,
+    DAVException,
+    DAVExceptionPropfindFiniteDepth,
+)
+from asgi_webdav.helpers import (
+    PROPFIND_RENDER_OFFLOAD_THRESHOLD,
+    receive_all_data_in_one_call,
+    run_bounded_executor,
+)
 from asgi_webdav.lock import DAVLockKeeper, DAVLockSnapshot
 from asgi_webdav.property import (
     DAVProperty,
@@ -33,7 +44,14 @@ from asgi_webdav.property import (
 from asgi_webdav.property.propfind_response import (
     PROPFIND_BASIC_DATA_GENERATORS,
     PropfindEntry,
+    PropfindRenderOptions,
     render_propfind_multistatus,
+)
+from asgi_webdav.property.types import (
+    GuessTypePolicy,
+    PropfindMode,
+    PropfindPolicy,
+    classify_propfind_identities,
 )
 from asgi_webdav.property.xml import (
     get_xml_from_dict,
@@ -67,6 +85,21 @@ def _iter_positive_lock_tokens(request_ifs: list[DAVRequestIf]) -> Iterator[UUID
                     token = _parse_lock_token(condition.data)
                     if token is not None:
                         yield token
+
+
+def clamp_propfind_depth(requested: int | None, provider_max_depth: int) -> int:
+    if requested is None:
+        return provider_max_depth
+    return min(provider_max_depth, requested)
+
+
+def child_propfind_depth_budget(
+    remaining_depth: int, cost: int, child_max_depth: int
+) -> int:
+    child_budget = remaining_depth - cost
+    if child_budget < 0:
+        raise DAVExceptionPropfindFiniteDepth("PROPFIND depth limit exceeded")
+    return min(child_budget, child_max_depth)
 
 
 def get_response_content_range(
@@ -151,11 +184,16 @@ class DAVProvider:
         home_dir: bool,
         read_only: bool,
         ignore_property_extra: bool,
+        max_depth: int = DEFAULT_PROVIDER_MAX_DEPTH,
     ):
         self.config = config
+        self._propfind_creationdate_precision = (
+            config.compatibility.creationdate_precision
+        )
         self._propfind_basic_data_generator = PROPFIND_BASIC_DATA_GENERATORS[
             config.compatibility.creationdate_precision
         ]
+        mimetypes.init()
 
         self.prefix = prefix
         self.uri = uri
@@ -181,6 +219,7 @@ class DAVProvider:
             ).encode()
 
         self.ignore_property_extra = ignore_property_extra
+        self.max_depth = max_depth
 
         self.lock_keeper = DAVLockKeeper()
 
@@ -527,6 +566,53 @@ class DAVProvider:
                 return False
         return True
 
+    def build_propfind_policy(self, request: DAVRequest) -> PropfindPolicy:
+        include_basic, include_live, include_extra = classify_propfind_identities(
+            request.propfind_include_keys
+        )
+        effective_max_depth = clamp_propfind_depth(
+            request.propfind_max_depth, self.max_depth
+        )
+
+        fetch_extra = not self.ignore_property_extra and (
+            request.propfind_mode in (PropfindMode.ALLPROP, PropfindMode.PROPNAME)
+            or bool(request.propfind_extra_keys)
+            or bool(request.propfind_include_keys)
+        )
+
+        guess_config = self.config.guess_type_extension
+        guess_policy = GuessTypePolicy(
+            enable=guess_config.enable,
+            filename_mapping=MappingProxyType(dict(guess_config.filename_mapping)),
+            suffix_mapping=MappingProxyType(dict(guess_config.suffix_mapping)),
+        )
+        charset_config = self.config.text_file_charset_detect
+
+        return PropfindPolicy(
+            mode=request.propfind_mode,
+            basic_keys=frozenset(request.propfind_basic_keys),
+            live_keys=frozenset(request.propfind_live_keys),
+            extra_keys=tuple(request.propfind_extra_keys),
+            include_basic_keys=frozenset(include_basic),
+            include_live_keys=frozenset(include_live),
+            include_extra_keys=tuple(include_extra),
+            ignore_property_extra=self.ignore_property_extra,
+            fetch_extra=fetch_extra,
+            charset_detect_enabled=charset_config.enable,
+            charset_detect_default=charset_config.default,
+            max_depth=effective_max_depth,
+            guess_type=guess_policy,
+        )
+
+    def collect_propfind_lock_objs(
+        self, dav_properties: dict[DAVPath, DAVProperty]
+    ) -> dict[DAVPath, tuple[DAVLockObj, ...]]:
+        snapshot = self.lock_keeper.snapshot()
+        return {
+            path: snapshot.locks_for_path(dav_property.href_path)
+            for path, dav_property in dav_properties.items()
+        }
+
     async def do_propfind(self, request: DAVRequest) -> dict[DAVPath, DAVProperty]:
         # len(dav_properties) == 0 --> 404 Not Found
         return await self._do_propfind(request)
@@ -535,26 +621,52 @@ class DAVProvider:
         raise NotImplementedError  # pragma: no cover
 
     async def create_propfind_response(
-        self, request: DAVRequest, dav_properties: dict[DAVPath, DAVProperty]
+        self,
+        request: DAVRequest,
+        dav_properties: dict[DAVPath, DAVProperty],
+        lock_objs_by_path: Mapping[DAVPath, tuple[DAVLockObj, ...]] | None = None,
     ) -> bytes:
         snapshot = self.lock_keeper.snapshot()
         entries: list[PropfindEntry] = []
         for dav_property in dav_properties.values():
+            if lock_objs_by_path is None:
+                lock_objs = snapshot.locks_for_path(dav_property.href_path)
+            else:
+                lock_objs = lock_objs_by_path.get(dav_property.href_path, ())
             entries.append(
                 PropfindEntry(
                     dav_property=dav_property,
-                    lock_objs=snapshot.locks_for_path(dav_property.href_path),
+                    lock_objs=lock_objs,
                 )
             )
 
-        basic_keys: Collection[str] | None = (
-            None if request.propfind_fetch_all_property else request.propfind_basic_keys
+        policy = self.build_propfind_policy(request)
+        options = PropfindRenderOptions.from_policy(
+            policy,
+            creationdate_precision=self._propfind_creationdate_precision,
         )
-        return render_propfind_multistatus(
+        return await self._render_propfind(
             entries,
-            basic_keys,
-            self._propfind_basic_data_generator,
+            options,
         )
+
+    async def _render_propfind(
+        self,
+        entries: list[PropfindEntry],
+        options: PropfindRenderOptions,
+    ) -> bytes:
+        if len(entries) >= PROPFIND_RENDER_OFFLOAD_THRESHOLD:
+            try:
+                return await run_bounded_executor(
+                    lambda: render_propfind_multistatus(
+                        entries, None, None, options=options
+                    )
+                )
+            except Exception as e:
+                logger.warning(
+                    "PROPFIND render offload failed, falling back to loop: %s", e
+                )
+        return render_propfind_multistatus(entries, None, None, options=options)
 
     """
     https://tools.ietf.org/html/rfc4918#page-44

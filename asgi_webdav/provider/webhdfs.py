@@ -17,6 +17,7 @@ except ImportError:
 from asgiref.typing import HTTPDisconnectEvent, HTTPRequestEvent
 
 from asgi_webdav.constants import (
+    DEFAULT_PROVIDER_MAX_DEPTH,
     DAVDepth,
     DAVPath,
     DAVResponseBodyGenerator,
@@ -24,10 +25,17 @@ from asgi_webdav.constants import (
     DAVResponseContentRange,
     DAVTime,
 )
-from asgi_webdav.exceptions import DAVExceptionProviderInitFailed
+from asgi_webdav.exceptions import (
+    DAVExceptionPropfindFiniteDepth,
+    DAVExceptionProviderInitFailed,
+)
 from asgi_webdav.helpers import guess_type
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
-from asgi_webdav.property.types import DAVPropertyIdentity
+from asgi_webdav.property.types import (
+    DAVPropertyIdentity,
+    PropfindPolicy,
+    select_propfind_extra,
+)
 from asgi_webdav.provider.common import (
     DAVProvider,
     DAVProviderFeature,
@@ -79,11 +87,11 @@ class WebHDFSProvider(DAVProvider):
         request: DAVRequest,
         url_path: DAVPath,
         infinity: bool,
-        depth_limit: int = 99,
+        depth_limit: int = DEFAULT_PROVIDER_MAX_DEPTH,
+        policy: PropfindPolicy | None = None,
     ) -> None:
-        # TODO: Add support for infinity depth
         if infinity:
-            raise NotImplementedError
+            raise DAVExceptionPropfindFiniteDepth("PROPFIND depth limit exceeded")
 
         actual_url = self.uri + f"{url_path}?op=LISTSTATUS&doAs={request.user.username}"
 
@@ -100,7 +108,7 @@ class WebHDFSProvider(DAVProvider):
             sub_path = url_path.add_child(file_status.get("pathSuffix"))
 
             dav_properties[sub_path] = await self._create_dav_property_obj(
-                request, sub_path, file_status
+                request, sub_path, file_status, policy=policy
             )
 
         return
@@ -109,10 +117,11 @@ class WebHDFSProvider(DAVProvider):
         self,
         request: DAVRequest,
         url_path: DAVPath,
+        policy: PropfindPolicy | None = None,
     ) -> tuple[int, DAVProperty]:
         status_code, file_status = await self._do_filestatus(request, url_path)
         return status_code, await self._create_dav_property_obj(
-            request, url_path, file_status
+            request, url_path, file_status, policy=policy
         )
 
     async def _do_filestatus(
@@ -157,7 +166,12 @@ class WebHDFSProvider(DAVProvider):
         request: DAVRequest,
         url_path: DAVPath,
         file_status: FileStatus,
+        *,
+        policy: PropfindPolicy | None = None,
     ) -> DAVProperty:
+        if policy is None:
+            policy = self.build_propfind_policy(request)
+
         is_collection = file_status.get("type") == "DIRECTORY"
 
         if is_collection:
@@ -195,26 +209,28 @@ class WebHDFSProvider(DAVProvider):
             href_path=url_path, is_collection=is_collection, basic_data=basic_data
         )
 
-        if request.propfind_only_fetch_basic:
-            return dav_property
-
-        # Extra properties, like: owner, group, permissions
-        extra_data = _get_extra_property(file_status)
-        dav_property.extra_data = extra_data
-
-        # Define not found properties
-        s = set(request.propfind_extra_keys) - set(extra_data.keys())
-        dav_property.extra_not_found = list(s)
+        source_extra = _get_extra_property(file_status) if policy.fetch_extra else None
+        extra_result = select_propfind_extra(policy, source_extra)
+        dav_property.extra_data = extra_result.data
+        dav_property.extra_not_found = extra_result.not_found
 
         return dav_property
 
+    @staticmethod
+    def _reject_propfind_infinity_depth(request: DAVRequest) -> None:
+        if request.depth == DAVDepth.INFINITY:
+            raise DAVExceptionPropfindFiniteDepth("PROPFIND depth limit exceeded")
+
     async def _do_propfind(self, request: DAVRequest) -> dict[DAVPath, DAVProperty]:
+        self._reject_propfind_infinity_depth(request)
+
         dav_properties: dict[DAVPath, DAVProperty] = dict()
+        policy = self.build_propfind_policy(request)
 
         url_path = self._get_url_path(request.dist_src_path, request.user.username)
         try:
             status_code, dav_property = await self._get_dav_property_d0(
-                request, url_path
+                request, url_path, policy=policy
             )
 
             dav_properties[request.src_path] = dav_property
@@ -229,6 +245,7 @@ class WebHDFSProvider(DAVProvider):
                     request=request,
                     url_path=url_path,
                     infinity=request.depth == DAVDepth.INFINITY,
+                    policy=policy,
                 )
 
             return dav_properties

@@ -10,6 +10,7 @@ from asgi_webdav import __version__
 from asgi_webdav.config import Config, Provider
 from asgi_webdav.constants import (
     DAVDepth,
+    DAVLockObj,
     DAVMethod,
     DAVPath,
     DAVResponseContentType,
@@ -17,12 +18,20 @@ from asgi_webdav.constants import (
 )
 from asgi_webdav.exceptions import (
     DAVException,
+    DAVExceptionPropfindFiniteDepth,
     DAVExceptionProviderInitFailed,
     DAVRequestParseError,
 )
 from asgi_webdav.helpers import get_timezone, is_browser_user_agent
-from asgi_webdav.property import DAVProperty
-from asgi_webdav.provider.common import DAVProvider
+from asgi_webdav.property import (
+    DAVProperty,
+    render_propfind_finite_depth_error,
+)
+from asgi_webdav.provider.common import (
+    DAVProvider,
+    child_propfind_depth_budget,
+    clamp_propfind_depth,
+)
 from asgi_webdav.provider.file_system import FileSystemProvider
 from asgi_webdav.provider.memory import MemoryProvider
 from asgi_webdav.provider.webhdfs import WebHDFSProvider
@@ -90,6 +99,7 @@ class WebDAV:
                     home_dir=p_config.home_dir,
                     read_only=p_config.read_only,
                     ignore_property_extra=p_config.ignore_property_extra,
+                    max_depth=p_config.max_depth,
                 )
             except DAVExceptionProviderInitFailed as e:
                 logger.error(f"Provider init failed: {p_config}, {e}, skip!")
@@ -261,10 +271,21 @@ class WebDAV:
         self, request: DAVRequest, provider: DAVProvider
     ) -> DAVResponse:
         if not request.body_is_parsed_success:
-            # TODO ??? 40x?
-            return DAVResponse(400)
+            reason = request.propfind_parse_error or "invalid PROPFIND request body"
+            logger.warning("PROPFIND body parse failed: %s", reason)
+            return DAVResponse(400, content=reason.encode("utf-8"))
 
-        dav_properties = await self._do_propfind(request, provider)
+        try:
+            dav_properties, lock_objs_by_path = await self._collect_propfind(
+                request, provider, provider.max_depth
+            )
+        except DAVExceptionPropfindFiniteDepth:
+            logger.warning("PROPFIND depth limit exceeded: %s", request.src_path)
+            return DAVResponse(
+                403,
+                content=render_propfind_finite_depth_error(),
+                response_type=DAVResponseContentType.XML,
+            )
 
         match len(dav_properties):
             case 0:
@@ -272,7 +293,9 @@ class WebDAV:
             case _:
                 response_status = 207
 
-        message = await provider.create_propfind_response(request, dav_properties)
+        message = await provider.create_propfind_response(
+            request, dav_properties, lock_objs_by_path
+        )
         response = DAVResponse(
             status=response_status,
             content=message,
@@ -283,47 +306,88 @@ class WebDAV:
     async def _do_propfind_hide_file_in_dir(
         self, request: DAVRequest, data: dict[DAVPath, DAVProperty]
     ) -> dict[DAVPath, DAVProperty]:
+        pattern = await self._hide_file_in_dir.resolve_rule(request.client_user_agent)
+        if pattern is None:
+            return data
         for k in list(data.keys()):
-            if await self._hide_file_in_dir.is_match_hide_file_in_dir(
-                request.client_user_agent, k.name
-            ):
+            if pattern.match(k.name) is not None:
                 data.pop(k)
 
         return data
 
-    async def _do_propfind(
-        self, request: DAVRequest, provider: DAVProvider
-    ) -> dict[DAVPath, DAVProperty]:
-        dav_properties = await provider.do_propfind(request)
+    async def _collect_propfind(
+        self,
+        request: DAVRequest,
+        provider: DAVProvider,
+        remaining_depth: int,
+        *,
+        apply_hide: bool = True,
+    ) -> tuple[
+        dict[DAVPath, DAVProperty],
+        dict[DAVPath, tuple[DAVLockObj, ...]],
+    ]:
+        provider_request = copy(request)
+        provider_request.propfind_max_depth = remaining_depth
+
+        dav_properties = await provider.do_propfind(provider_request)
+        lock_objs_by_path = provider.collect_propfind_lock_objs(dav_properties)
+
         if provider.home_dir:
-            return await self._do_propfind_hide_file_in_dir(request, dav_properties)
+            if apply_hide:
+                dav_properties = await self._do_propfind_hide_file_in_dir(
+                    request, dav_properties
+                )
+            return dav_properties, lock_objs_by_path
 
         # remove disallow item in base path
         for path in list(dav_properties.keys()):
-            if not request.user.check_paths_permission([path]):
+            if not request.user.check_path_permission(path):
                 dav_properties.pop(path)
 
         if request.depth != DAVDepth.ZERO:
             for child_provider in self.get_depth_1_child_provider(request.src_path):
+                cost = child_provider.prefix.parts_count - request.src_path.parts_count
+                effective_budget = child_propfind_depth_budget(
+                    remaining_depth, cost, child_provider.max_depth
+                )
+
                 child_request = copy(request)
+                child_request.propfind_max_depth = effective_budget
                 if request.depth == DAVDepth.ONE:
                     child_request.depth = DAVDepth.ZERO
-                elif request.depth == DAVDepth.INFINITY:
-                    child_request.depth = DAVDepth.ONE  # TODO support infinity
-
                 child_request.src_path = child_provider.prefix
                 child_request.update_distribute_info(child_provider.prefix)
-                child_dav_properties = await child_provider.do_propfind(child_request)
 
-                if not child_provider.home_dir:
-                    # remove disallow item in child provider path
-                    for path in list(child_dav_properties.keys()):
-                        if not request.user.check_paths_permission([path]):
-                            child_dav_properties.pop(path)
+                child_dav_properties, child_locks = await self._collect_propfind(
+                    child_request,
+                    child_provider,
+                    effective_budget,
+                    apply_hide=False,
+                )
 
-                dav_properties.update(child_dav_properties)
+                for path, dav_property in child_dav_properties.items():
+                    if path in dav_properties:
+                        continue
+                    dav_properties[path] = dav_property
+                    lock_objs_by_path[path] = child_locks.get(path, ())
 
-        return await self._do_propfind_hide_file_in_dir(request, dav_properties)
+        if apply_hide:
+            dav_properties = await self._do_propfind_hide_file_in_dir(
+                request, dav_properties
+            )
+
+        return dav_properties, lock_objs_by_path
+
+    async def _do_propfind(
+        self, request: DAVRequest, provider: DAVProvider
+    ) -> dict[DAVPath, DAVProperty]:
+        remaining_depth = clamp_propfind_depth(
+            request.propfind_max_depth, provider.max_depth
+        )
+        dav_properties, _ = await self._collect_propfind(
+            request, provider, remaining_depth
+        )
+        return dav_properties
 
     async def do_get(self, request: DAVRequest, provider: DAVProvider) -> DAVResponse:
         http_status, property_basic_data, body_generator, response_content_range = (
@@ -410,14 +474,16 @@ class WebDAV:
     ) -> bytes:
 
         items = []
+        hide_pattern = await self._hide_file_in_dir.resolve_rule(client_user_agent)
 
         for dav_path, prop in dav_properties.items():
             basic = prop.basic_data
 
             if dav_path == root_path:
                 continue
-            if await self._hide_file_in_dir.is_match_hide_file_in_dir(
-                client_user_agent, basic.display_name
+            if (
+                hide_pattern is not None
+                and hide_pattern.match(basic.display_name) is not None
             ):
                 continue
 

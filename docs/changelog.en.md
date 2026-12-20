@@ -25,6 +25,11 @@
     - fix(lock): harden WebDAV lock protocol handling
         - Evaluate strict If headers, allow complex LOCK refresh If conditions, and reject malformed If headers with 400
         - Check LOCK parent collections and report descendant conflicts with 207, and return RFC UNLOCK 409 responses with precondition XML
+    - feat(propfind): optimize listing and align RFC 4918 semantics
+        - Single-worker filesystem PROPFIND scan with sharded attribute construction and bounded render offload
+        - Support allprop + include, propname, named live properties, dead-property filtering, and on-demand attribute computation
+        - Add XML 400 diagnostics, configurable provider max_depth with 403 propfind-finite-depth, multi-provider infinity recursion with lock discovery, WebHDFS infinity rejection, and default PROPFIND Depth infinity
+        - Precompile hide/permission rules and remove per-entry lock and debug-log formatting overhead
 - Performance:
     - perf(compression): stream gzip and offload bounded large-response compression
         - zlib streaming with aggregated ASGI body writes; per-loop worker pools controlled by compression.worker_count (default 2, range 0..64), with sync fallback when lifespan state is unavailable
@@ -64,6 +69,8 @@
 - Dependencies:
     - build(deps): upgrade bonsai from 1.5.x to 1.6.0
         - Wheels now bundle OpenLDAP/SASL/Kerberos/OpenSSL (macOS 15+, cp315 included), fixing the import failure on Python 3.15
+    - build(deps): upgrade xmltodict from 1.0.x to 1.1.x
+        - Require ~=1.1.1 in requirements.d/basic.txt and verify XML/PROPFIND compatibility
 - Development:
     - feat(cli): add asgi-webdav version subcommand printing the bare version (same output as -V); planned to grow into an engineering diagnostics mode later
     - fix(cli): `--logging-no-use-colors` takes effect when used alone (was mis-mapped to the datetime switch)

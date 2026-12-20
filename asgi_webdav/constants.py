@@ -359,6 +359,29 @@ class DAVCreationDatePrecision(StrEnum):
     SECOND = "second"
 
 
+def format_davtime_iso_8601(
+    timestamp: float, precision: DAVCreationDatePrecision
+) -> str:
+    data = datetime.fromtimestamp(timestamp, tz=timezone.utc)
+    match precision:
+        case DAVCreationDatePrecision.MICROSECOND:
+            return data.isoformat()
+        case DAVCreationDatePrecision.MILLISECOND:
+            timespec = "milliseconds"
+        case DAVCreationDatePrecision.SECOND:
+            timespec = "seconds"
+        case _:
+            raise ValueError(f"Unsupported creationdate precision: {precision}")
+
+    formatted = data.isoformat(timespec=timespec)
+    return f"{formatted.removesuffix('+00:00')}Z"
+
+
+def format_davtime_http_date(timestamp: float) -> str:
+    data = datetime.fromtimestamp(timestamp, tz=timezone.utc)
+    return data.strftime("%a, %d %b %Y %H:%M:%S GMT")
+
+
 class DAVTime:
     data: datetime
     timestamp: float
@@ -413,18 +436,9 @@ class DAVTime:
         return self.data.isoformat()
 
     def format_iso_8601(self, precision: DAVCreationDatePrecision) -> str:
-        match precision:
-            case DAVCreationDatePrecision.MICROSECOND:
-                return self.iso_8601
-            case DAVCreationDatePrecision.MILLISECOND:
-                timespec = "milliseconds"
-            case DAVCreationDatePrecision.SECOND:
-                timespec = "seconds"
-            case _:
-                raise ValueError(f"Unsupported creationdate precision: {precision}")
-
-        formatted = self.data.isoformat(timespec=timespec)
-        return f"{formatted.removesuffix('+00:00')}Z"
+        if precision == DAVCreationDatePrecision.MICROSECOND:
+            return self.iso_8601
+        return format_davtime_iso_8601(self.timestamp, precision)
 
     @cached_property
     def w3c(self) -> str:
@@ -705,6 +719,7 @@ DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH = 1024  # bytes
 DEFAULT_COMPRESSION_CONTENT_TYPE_RULE = r"^application/(?:xml|json)$|^text/"
 
 # Provider ---
+DEFAULT_PROVIDER_MAX_DEPTH = 99
 
 
 class DAVCompressLevel(Enum):
@@ -743,6 +758,9 @@ class DAVUser:
 
     permissions_allow: list[str] = field(default_factory=list)
     permissions_deny: list[str] = field(default_factory=list)
+    _allow_patterns: list[re.Pattern[str]] = field(init=False, repr=False)
+    _deny_patterns: list[re.Pattern[str]] = field(init=False, repr=False)
+    _allow_all: bool = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         for permission in self.permissions:
@@ -753,30 +771,27 @@ class DAVUser:
             else:
                 raise
 
-    def check_paths_permission(self, paths: list[DAVPath]) -> bool:
-        for path in paths:
-            allow = False
-            for permission in self.permissions_allow:  # allow: or
-                m = re.match(permission, path.raw)
-                if m is not None:
-                    allow = True
-                    break
+        self._allow_all = "" in self.permissions_allow
+        self._allow_patterns = [
+            re.compile(permission)
+            for permission in self.permissions_allow
+            if permission != ""
+        ]
+        self._deny_patterns = [
+            re.compile(permission) for permission in self.permissions_deny
+        ]
 
-            if not allow:
-                return False
-
-        for path in paths:
-            allow = True
-            for permission in self.permissions_deny:  # deny: and
-                m = re.match(permission, path.raw)
-                if m is not None:
-                    allow = False
-                    break
-
-            if not allow:
-                return False
-
+    def check_path_permission(self, path: DAVPath) -> bool:
+        if not self._allow_all and not any(
+            pattern.match(path.raw) is not None for pattern in self._allow_patterns
+        ):
+            return False
+        if any(pattern.match(path.raw) is not None for pattern in self._deny_patterns):
+            return False
         return True
+
+    def check_paths_permission(self, paths: list[DAVPath]) -> bool:
+        return all(self.check_path_permission(path) for path in paths)
 
     def __str__(self) -> str:
         return "{}, allow:{}, deny:{}".format(

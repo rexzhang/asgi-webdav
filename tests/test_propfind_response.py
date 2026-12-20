@@ -24,7 +24,11 @@ from asgi_webdav.property import (
     DAVPropertyBasicData,
     DAVPropertyIdentity,
     PropfindEntry,
+    PropfindMode,
+    PropfindPolicy,
+    PropfindRenderOptions,
     render_propfind_multistatus,
+    select_propfind_extra,
 )
 from asgi_webdav.property.propfind_response import PROPFIND_BASIC_DATA_GENERATORS
 
@@ -253,7 +257,7 @@ def test_render_extra_ns_numbering_and_root_declaration() -> None:
     _parse(result)
 
 
-def test_render_extra_dav_ns_keeps_existing_nsn_behavior() -> None:
+def test_render_extra_dav_ns_uses_d_prefix() -> None:
     entry = _make_entry(
         "/fs/a",
         display_name="a",
@@ -262,8 +266,8 @@ def test_render_extra_dav_ns_keeps_existing_nsn_behavior() -> None:
 
     result = render_propfind_multistatus([entry], None)
 
-    assert b'xmlns:ns1="DAV:"' in result
-    assert b"<ns1:lockdiscovery>value</ns1:lockdiscovery>" in result
+    assert b'xmlns:ns1="DAV:"' not in result
+    assert b"<D:lockdiscovery>value</D:lockdiscovery>" in result
     _parse(result)
 
 
@@ -513,3 +517,325 @@ def test_propfind_entry_is_immutable() -> None:
 
     with pytest.raises(AttributeError):
         entry.lock_objs = ()  # type: ignore[misc]
+
+
+def test_render_options_propname_file_and_collection() -> None:
+    file_entry = _make_entry(
+        "/fs/a.txt",
+        display_name="a.txt",
+        content_length=5,
+        content_type="text/plain",
+        extra_data={("http://a", "author"): "alice"},
+    )
+    collection_entry = _make_entry("/fs/dir", is_collection=True, display_name="dir")
+    options = PropfindRenderOptions(mode=PropfindMode.PROPNAME)
+
+    file_result = render_propfind_multistatus([file_entry], None, options=options)
+    content = file_result.decode("utf-8")
+    for name in (
+        "displayname",
+        "getetag",
+        "creationdate",
+        "getlastmodified",
+        "getcontenttype",
+        "getcontentlength",
+        "resourcetype",
+        "lockdiscovery",
+    ):
+        assert f"<D:{name}/>" in content
+    assert "<ns1:author/>" in content
+    assert "<D:displayname>a.txt</D:displayname>" not in content
+    assert "alice" not in content
+    _parse(file_result)
+
+    collection_result = render_propfind_multistatus(
+        [collection_entry], None, options=options
+    )
+    assert b"<D:getcontentlength/>" not in collection_result
+    assert b"<D:resourcetype/>" in collection_result
+    _parse(collection_result)
+
+
+def test_render_options_allprop_include_and_lockdiscovery() -> None:
+    lock_obj = _make_lock()
+    entry = _make_entry(
+        "/fs/a",
+        display_name="a",
+        extra_data={("http://a", "author"): "alice"},
+        lock_objs=(lock_obj,),
+    )
+    options = PropfindRenderOptions(
+        mode=PropfindMode.ALLPROP,
+        include_basic_keys=frozenset({"displayname"}),
+        include_extra_keys=(("http://a", "author"), ("http://a", "missing")),
+    )
+
+    result = render_propfind_multistatus([entry], None, options=options)
+
+    assert b"<D:lockdiscovery><D:activelock>" in result
+    assert b"<ns1:author>alice</ns1:author>" in result
+    assert b"<ns1:missing/>" in result
+    assert b"404 Not Found" in result
+    assert result.count(b"<ns1:author>alice</ns1:author>") == 1
+    _parse(result)
+
+
+def test_render_options_named_selection_and_missing_properties() -> None:
+    lock_obj = _make_lock()
+    entry = _make_entry(
+        "/fs/a",
+        display_name="a",
+        content_length=5,
+        extra_data={
+            ("http://a", "author"): "alice",
+            ("http://a", "secret"): "hidden",
+        },
+        lock_objs=(lock_obj,),
+    )
+    options = PropfindRenderOptions(
+        mode=PropfindMode.NAMED,
+        basic_keys=frozenset({"displayname"}),
+        extra_keys=(("http://a", "author"), ("http://a", "missing")),
+    )
+
+    result = render_propfind_multistatus([entry], None, options=options)
+
+    assert b"<D:displayname>a</D:displayname>" in result
+    assert b"<D:getetag>" not in result
+    assert b"<ns1:author>alice</ns1:author>" in result
+    assert b"secret" not in result
+    assert b"<ns1:missing/>" in result
+    assert b"lockdiscovery" not in result
+    _parse(result)
+
+    with_live = render_propfind_multistatus(
+        [entry],
+        None,
+        options=PropfindRenderOptions(
+            mode=PropfindMode.NAMED,
+            basic_keys=frozenset({"resourcetype"}),
+            live_keys=frozenset({"lockdiscovery"}),
+        ),
+    )
+    assert b"<D:resourcetype/>" in with_live
+    assert b"<D:lockdiscovery><D:activelock>" in with_live
+    _parse(with_live)
+
+    collection_entry = _make_entry("/fs/dir", is_collection=True, display_name="dir")
+    missing = render_propfind_multistatus(
+        [collection_entry],
+        None,
+        options=PropfindRenderOptions(
+            mode=PropfindMode.NAMED,
+            basic_keys=frozenset({"getcontentlength"}),
+            live_keys=frozenset({"supportedlock"}),
+        ),
+    )
+    assert b"<D:getcontentlength/>" in missing
+    assert b"<D:supportedlock/>" in missing
+    assert b"404 Not Found" in missing
+    _parse(missing)
+
+
+def test_render_options_resourcetype_is_available_for_named_and_include() -> None:
+    entry = _make_entry("/fs/a", display_name="a")
+    named = render_propfind_multistatus(
+        [entry],
+        None,
+        options=PropfindRenderOptions(
+            mode=PropfindMode.NAMED,
+            basic_keys=frozenset({"resourcetype"}),
+        ),
+    )
+    assert named.count(b"<D:resourcetype/>") == 1
+    assert b"404 Not Found" not in named
+    _parse(named)
+
+    included = render_propfind_multistatus(
+        [entry],
+        None,
+        options=PropfindRenderOptions(
+            mode=PropfindMode.ALLPROP,
+            include_basic_keys=frozenset({"resourcetype"}),
+        ),
+    )
+    assert included.count(b"<D:resourcetype/>") == 1
+    assert b"404 Not Found" not in included
+    _parse(included)
+
+
+def test_select_propfind_extra_policy_modes_and_immutability() -> None:
+    source: dict[tuple[str, str], str] = {
+        ("urn:x", "author"): "alice",
+        ("urn:x", "v"): "1",
+    }
+    requested = (("urn:x", "author"), ("urn:x", "missing"))
+
+    propname_skipped = select_propfind_extra(
+        PropfindPolicy(mode=PropfindMode.PROPNAME, fetch_extra=False), None
+    )
+    assert propname_skipped.data == {}
+    assert propname_skipped.not_found == []
+
+    propname_fetched = select_propfind_extra(
+        PropfindPolicy(mode=PropfindMode.PROPNAME, fetch_extra=True), source
+    )
+    assert propname_fetched.data == source
+    assert propname_fetched.data is not source
+    assert propname_fetched.not_found == []
+    propname_fetched.data[("urn:x", "new")] = "value"
+    assert ("urn:x", "new") not in source
+
+    allprop_skipped = select_propfind_extra(
+        PropfindPolicy(
+            mode=PropfindMode.ALLPROP,
+            include_extra_keys=requested,
+            fetch_extra=False,
+        ),
+        None,
+    )
+    assert allprop_skipped.data == {}
+    assert allprop_skipped.not_found == list(requested)
+
+    allprop_fetched = select_propfind_extra(
+        PropfindPolicy(
+            mode=PropfindMode.ALLPROP,
+            include_extra_keys=requested,
+            fetch_extra=True,
+        ),
+        source,
+    )
+    assert allprop_fetched.data == source
+    assert allprop_fetched.not_found == [("urn:x", "missing")]
+
+    named_skipped = select_propfind_extra(
+        PropfindPolicy(
+            mode=PropfindMode.NAMED,
+            extra_keys=requested,
+            fetch_extra=False,
+        ),
+        None,
+    )
+    assert named_skipped.data == {}
+    assert named_skipped.not_found == list(requested)
+
+    named_fetched = select_propfind_extra(
+        PropfindPolicy(
+            mode=PropfindMode.NAMED,
+            extra_keys=requested,
+            fetch_extra=True,
+        ),
+        source,
+    )
+    assert named_fetched.data == {("urn:x", "author"): "alice"}
+    assert named_fetched.not_found == [("urn:x", "missing")]
+
+
+def test_render_options_from_policy() -> None:
+    policy = PropfindPolicy(
+        mode=PropfindMode.NAMED,
+        basic_keys=frozenset({"displayname"}),
+        live_keys=frozenset({"lockdiscovery"}),
+        extra_keys=(("http://a", "author"),),
+        include_basic_keys=frozenset({"getetag"}),
+        include_live_keys=frozenset({"lockdiscovery"}),
+        include_extra_keys=(("http://a", "note"),),
+    )
+    options = PropfindRenderOptions.from_policy(
+        policy,
+        creationdate_precision=DAVCreationDatePrecision.SECOND,
+    )
+    assert options.mode == policy.mode
+    assert options.basic_keys == policy.basic_keys
+    assert options.live_keys == policy.live_keys
+    assert options.extra_keys == policy.extra_keys
+    assert options.include_basic_keys == policy.include_basic_keys
+    assert options.include_live_keys == policy.include_live_keys
+    assert options.include_extra_keys == policy.include_extra_keys
+    assert options.creationdate_precision == DAVCreationDatePrecision.SECOND
+
+
+def test_render_options_invalid_extra_names_skipped_in_propname_and_named() -> None:
+    entry = _make_entry(
+        "/fs/a",
+        display_name="a",
+        extra_data={("http://a", "bad name"): "value"},
+    )
+    propname = render_propfind_multistatus(
+        [entry],
+        None,
+        options=PropfindRenderOptions(mode=PropfindMode.PROPNAME),
+    )
+    assert b"bad name" not in propname
+    _parse(propname)
+
+    named = render_propfind_multistatus(
+        [entry],
+        None,
+        options=PropfindRenderOptions(
+            mode=PropfindMode.NAMED,
+            extra_keys=(("http://a", "bad name"),),
+        ),
+    )
+    assert b"bad name" not in named
+    _parse(named)
+
+
+def test_render_options_does_not_write_cached_properties() -> None:
+    creation_time = DAVTime(FIXED_TIME.timestamp)
+    modified_time = DAVTime(FIXED_TIME.timestamp)
+    basic_data = DAVPropertyBasicData(
+        is_collection=False,
+        display_name="a",
+        creation_date=creation_time,
+        last_modified=modified_time,
+        content_length=4096,
+        content_type="text/plain",
+    )
+    entry = PropfindEntry(
+        dav_property=DAVProperty(
+            href_path=DAVPath("/fs/a"),
+            is_collection=False,
+            basic_data=basic_data,
+        ),
+        lock_objs=(),
+    )
+    options = PropfindRenderOptions(mode=PropfindMode.ALLPROP)
+
+    result = render_propfind_multistatus([entry], None, options=options)
+
+    assert b"<D:getetag>" in result
+    assert basic_data._etag is None
+    assert "iso_8601" not in creation_time.__dict__
+    assert "http_date" not in modified_time.__dict__
+    _parse(result)
+
+
+def test_render_options_invalid_extra_and_missing_include_properties() -> None:
+    from asgi_webdav.property.propfind_response import _basic_property_value
+
+    entry = _make_entry(
+        "/fs/dir",
+        is_collection=True,
+        display_name="dir",
+        extra_data={("http://a", "bad name"): "v"},
+    )
+    options = PropfindRenderOptions(
+        mode=PropfindMode.ALLPROP,
+        include_basic_keys=frozenset({"getcontentlength"}),
+        include_live_keys=frozenset({"supportedlock"}),
+        include_extra_keys=(("DAV:", "bad name"),),
+    )
+    result = render_propfind_multistatus([entry], None, options=options)
+    assert b"bad name" not in result
+    assert b"<D:getcontentlength/>" in result
+    assert b"<D:supportedlock/>" in result
+    assert b"404 Not Found" in result
+    _parse(result)
+
+    with pytest.raises(ValueError):
+        _basic_property_value(
+            "unsupported",
+            entry.dav_property.basic_data,
+            DAVCreationDatePrecision.MICROSECOND,
+        )

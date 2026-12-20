@@ -20,7 +20,7 @@ working:
             - 病灶: 每次 create/refresh/release 都经 _from_maps 复制 by_token/by_path/order 并 sorted(by_path) 重建快照 (asgi_webdav/lock.py:46-57, 181-254), 且 without_expired 每次全量扫描 token
             - 方向: 增量快照或按需排序/延迟清理, 保持读路径 O(depth)/O(log N) 索引优势; 低锁量端到端 LOCK/UNLOCK/refresh ~70µs 与旧版持平
     ☐ 梳理 PROPFIND 等 XML 解析和生成代码 @low
-        ☐ D1 PROPFIND 目录枚举批量化 + allprop dead properties
+        ✔ D1 PROPFIND 目录枚举批量化 + allprop dead properties @done(26-12-20 14:31)
             - 单跳 worker 完成 stat(base)+scandir+批量 DirEntry.stat+sidecar 名字集合判定, 替换 5+N 跳(26-10-31 已定位病灶: fs provider PROPFIND 每条目一次 sidecar exists() 线程池往返 ~60ms/1000 条目); DirEntry.stat 同步调用移出事件循环
             - 与 allprop 返回 dead properties(RFC 4918 §9.1)同层实施: memory provider 补齐, ignore_property_extra 默认值不变; 模式复刻 _put_write_atomic(asgi_webdav/provider/file_system.py:175)
             - 预估 propfind-1-1000 约 2~3x(59µs/条 → 15~20µs/条)、propfind-1-100 约 1.8~2.5x、propfind-0 约 1.1~1.3x
@@ -28,17 +28,18 @@ working:
         ☐ fileball连接会导致500错误
             - 应该是 xml 解析依赖更新导致的问题
             - 考虑设计一个中间件,方便在docker中可选的拦截请求和响应,以便故障分析
-        ☐ PROPFIND body 缺 DAV::prop 时仅返回裸 400, 无诊断信息 (asgi_webdav/request.py:609, asgi_webdav/web_dav.py:286)
-        ☐ PROPFIND propname 未实现"仅返回属性名" (RFC 4918 §9.1); 标志位 propfind_only_fetch_property_name 设置后从未被读取 (asgi_webdav/request.py:479,600)
-        ☐ named 模式请求 DAV: live property(如 lockdiscovery)被路由进 extra 误报 404 (asgi_webdav/property/request_parser.py parse_propfind_body); 修复后 propfind 渲染器的 lockdiscovery 可改为按需发射
+        ✔ PROPFIND body 缺 DAV::prop 时仅返回裸 400, 无诊断信息 (asgi_webdav/request.py:609, asgi_webdav/web_dav.py:286) @done(26-12-20 14:31)
+        ✔ PROPFIND propname 未实现"仅返回属性名" (RFC 4918 §9.1); 标志位 propfind_only_fetch_property_name 设置后从未被读取 (asgi_webdav/request.py:479,600) @done(26-12-20 14:31)
+        ✔ named 模式请求 DAV: live property(如 lockdiscovery)被路由进 extra 误报 404 (asgi_webdav/property/request_parser.py parse_propfind_body); 修复后 propfind 渲染器的 lockdiscovery 可改为按需发射 @done(26-12-20 14:31)
         ☐ 锁定文件 Depth 1 PROPFIND 响应中该文件 href 出现两次 (https://github.com/rexzhang/asgi-webdav/issues/106)
             - 现有每资源仅输出一条 D:response (asgi_webdav/provider/common.py:457, asgi_webdav/property/propfind_response.py:132-135); 第二次来自 D:lockdiscovery/D:activelock/D:lockroot/D:href (asgi_webdav/property/propfind_response.py:79), 另有 D:locktoken/D:href (:77)
             - 先确认客户端是否误把 lockdiscovery 内的 href 当作资源列表; RFC 4918 §14.13 要求 activelock 包含 lockroot, 直接删除会破坏合规性
             - 待定: 是否仅对目标客户端提供兼容开关或调整 lockdiscovery 的路径表示
-        ☐ 多 provider 场景 PROPFIND Depth: infinity 只下钻一层 (asgi_webdav/web_dav.py:334)
-        ☐ allprop 应包含 dead properties (§9.1; provider 层跳过 sidecar 加载所致; 与 fs PROPFIND 枚举批量化同任务实施, 单独修是性能回退)
-        ☐ PROPFIND 递归深度上限硬编码 99, 改为可配置 (asgi_webdav/provider/file_system.py:270)
-        ☐ WebHDFS PROPFIND Depth: infinity 直接抛 NotImplementedError 变成 500, 应返回 501 (asgi_webdav/provider/webhdfs.py:84)
+        ✔ 多 provider 场景 PROPFIND Depth: infinity 只下钻一层 (asgi_webdav/web_dav.py:334) @done(26-12-20 14:31)
+        ✔ allprop 应包含 dead properties (§9.1; provider 层跳过 sidecar 加载所致; 与 fs PROPFIND 枚举批量化同任务实施, 单独修是性能回退) @done(26-12-20 14:31)
+        ✔ PROPFIND 递归深度上限硬编码 99, 改为可配置 (asgi_webdav/provider/file_system.py:270) @done(26-12-20 14:31)
+        ✔ WebHDFS PROPFIND Depth: infinity 直接抛 NotImplementedError 变成 500, 应返回 501 (asgi_webdav/provider/webhdfs.py:84) @done(26-12-20 14:31)
+            - 按 RFC 4918 §9.1.1 返回 403 propfind-finite-depth (原条目 501 建议不采用)
     ☐ 梳理 PROPPATCH 等 XML 解析和生成代码 @low
         ☐ proppatch 属性删除失败时 memory provider 仍返回 207, 是否应 409 (asgi_webdav/provider/memory.py:480)
         ☐ proppatch value 的 str() 强转可能不必要 (asgi_webdav/property/request_parser.py:137)

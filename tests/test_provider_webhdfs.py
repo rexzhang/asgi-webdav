@@ -20,8 +20,16 @@ from asgi_webdav.constants import (
     DAVTime,
     DAVUser,
 )
-from asgi_webdav.exceptions import DAVExceptionProviderInitFailed
-from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
+from asgi_webdav.exceptions import (
+    DAVExceptionPropfindFiniteDepth,
+    DAVExceptionProviderInitFailed,
+)
+from asgi_webdav.property import (
+    DAVProperty,
+    DAVPropertyBasicData,
+    PropfindMode,
+    PropfindPolicy,
+)
 from asgi_webdav.provider.webhdfs import (
     FileStatus,
     WebHDFSProvider,
@@ -52,6 +60,10 @@ def mock_provider(mock_config: MagicMock) -> WebHDFSProvider:
 def mock_config() -> MagicMock:
     mock = MagicMock()
     mock.guess_type_extension.enable = False
+    mock.guess_type_extension.filename_mapping = {}
+    mock.guess_type_extension.suffix_mapping = {}
+    mock.text_file_charset_detect.enable = False
+    mock.text_file_charset_detect.default = "utf-8"
     mock.compatibility.creationdate_precision = DAVCreationDatePrecision.MICROSECOND
     mock.dav_lock = DAVLockConfig()
     return mock
@@ -64,8 +76,14 @@ def fake_request() -> DAVRequest:
     request.src_path = DAVPath("/testfile.txt")
     request.dist_src_path = DAVPath("/testfile.txt")
     request.dist_dst_path = DAVPath()
-    request.propfind_only_fetch_basic = True
+    request.depth = DAVDepth.ZERO
+    request.propfind_mode = PropfindMode.NAMED
+    request.propfind_basic_keys = set()
+    request.propfind_live_keys = set()
     request.propfind_extra_keys = []
+    request.propfind_include_keys = []
+    request.propfind_max_depth = None
+    request.propfind_parse_error = None
     request.overwrite = True
     request.ranges = list()
     return request
@@ -668,8 +686,7 @@ async def test_do_propfind(
 async def test_do_propfind_with_extra_keys(
     mock_provider: WebHDFSProvider, fake_request: DAVRequest
 ) -> None:
-    fake_request.propfind_only_fetch_basic = False
-    fake_request.propfind_extra_keys = ["custom:key"]  # type: ignore[list-item]
+    fake_request.propfind_extra_keys = [("custom", "key")]
 
     mock_response = AsyncMock()
     mock_response.status_code = 200
@@ -681,6 +698,60 @@ async def test_do_propfind_with_extra_keys(
     result = await mock_provider._do_propfind(fake_request)
 
     assert isinstance(result, dict)
+
+
+@pytest.mark.asyncio
+async def test_create_dav_property_obj_extra_selection_fetch_flag(
+    mock_provider: WebHDFSProvider,
+    fake_request: DAVRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    file_status: FileStatus = {
+        "fileId": 1,
+        "type": "FILE",
+        "length": 3,
+        "modificationTime": 1000,
+    }
+    include = (("urn:x", "author"), ("urn:x", "missing"))
+
+    def unexpected_extra(status: FileStatus) -> dict[Any, str]:
+        raise AssertionError("fetch_extra=False must not read server extra data")
+
+    monkeypatch.setattr(
+        "asgi_webdav.provider.webhdfs._get_extra_property",
+        unexpected_extra,
+    )
+    skipped = PropfindPolicy(
+        mode=PropfindMode.ALLPROP,
+        include_extra_keys=include,
+        fetch_extra=False,
+    )
+    prop = await mock_provider._create_dav_property_obj(
+        fake_request,
+        DAVPath("/file.txt"),
+        file_status,
+        policy=skipped,
+    )
+    assert prop.extra_data == {}
+    assert prop.extra_not_found == list(include)
+
+    monkeypatch.setattr(
+        "asgi_webdav.provider.webhdfs._get_extra_property",
+        lambda status: {("urn:x", "author"): "alice"},
+    )
+    fetched = PropfindPolicy(
+        mode=PropfindMode.ALLPROP,
+        include_extra_keys=include,
+        fetch_extra=True,
+    )
+    prop = await mock_provider._create_dav_property_obj(
+        fake_request,
+        DAVPath("/file.txt"),
+        file_status,
+        policy=fetched,
+    )
+    assert prop.extra_data == {("urn:x", "author"): "alice"}
+    assert prop.extra_not_found == [("urn:x", "missing")]
 
 
 @pytest.mark.asyncio
@@ -1082,7 +1153,7 @@ def test_repr_is_uri(mock_provider: WebHDFSProvider) -> None:
 async def test_get_dav_property_d1_infinity_not_implemented(
     mock_provider: WebHDFSProvider, fake_request: DAVRequest
 ) -> None:
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(DAVExceptionPropfindFiniteDepth):
         await mock_provider._get_dav_property_d1_infinity(
             dav_properties={},
             request=fake_request,
@@ -1172,8 +1243,10 @@ async def test_do_propfind_depth_infinity_not_implemented(
         return_value=_ok_response({"FileStatus": {"type": "DIRECTORY"}})
     )
 
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(DAVExceptionPropfindFiniteDepth):
         await mock_provider._do_propfind(fake_request)
+
+    mock_provider.client.get.assert_not_awaited()
 
 
 async def test_do_proppatch_not_found(
@@ -1435,3 +1508,48 @@ async def test_precheck_destination_equal_paths(
         True,
         True,
     )
+
+
+@pytest.mark.asyncio
+async def test_create_dav_property_obj_extra_policy(
+    mock_provider: WebHDFSProvider,
+    fake_request: DAVRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "asgi_webdav.provider.webhdfs._get_extra_property",
+        lambda _status: {
+            ("urn:x", "author"): "alice",
+            ("urn:x", "v"): "1",
+        },
+    )
+    status: FileStatus = {
+        "fileId": 1,
+        "length": 2,
+        "modificationTime": 0,
+        "type": "FILE",
+    }
+    path = DAVPath("/file.txt")
+
+    fake_request.propfind_mode = PropfindMode.ALLPROP
+    fake_request.propfind_include_keys = [("urn:x", "author"), ("urn:x", "missing")]
+    prop = await mock_provider._create_dav_property_obj(fake_request, path, status)
+    assert set(prop.extra_data) == {("urn:x", "author"), ("urn:x", "v")}
+    assert prop.extra_not_found == [("urn:x", "missing")]
+
+    fake_request.propfind_mode = PropfindMode.NAMED
+    fake_request.propfind_extra_keys = [("urn:x", "author"), ("urn:x", "missing")]
+    prop = await mock_provider._create_dav_property_obj(fake_request, path, status)
+    assert prop.extra_data == {("urn:x", "author"): "alice"}
+    assert prop.extra_not_found == [("urn:x", "missing")]
+
+    fake_request.propfind_mode = PropfindMode.PROPNAME
+    prop = await mock_provider._create_dav_property_obj(fake_request, path, status)
+    assert set(prop.extra_data) == {("urn:x", "author"), ("urn:x", "v")}
+
+    mock_provider.ignore_property_extra = True
+    fake_request.propfind_mode = PropfindMode.NAMED
+    fake_request.propfind_extra_keys = [("urn:x", "author")]
+    prop = await mock_provider._create_dav_property_obj(fake_request, path, status)
+    assert prop.extra_data == {}
+    assert prop.extra_not_found == [("urn:x", "author")]

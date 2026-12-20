@@ -4,7 +4,7 @@ aiofiles>=25.1.0
 ASGIMiddlewareStaticFile>=0.7.0
 
 # webdav - xml
-xmltodict~=1.0.2
+xmltodict~=1.1.1
 
 # config
 dataclass-wizard[dotenv]~=1.0.0

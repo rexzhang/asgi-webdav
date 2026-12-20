@@ -1,19 +1,27 @@
+import asyncio
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from asgiref.typing import ASGIReceiveEvent
 from icecream import ic
 from pytest_mock import MockerFixture
 
+import asgi_webdav.helpers as helpers_module
 from asgi_webdav.config import get_global_config
 from asgi_webdav.constants import AppEntryParameters
 from asgi_webdav.helpers import (
+    CHARSET_DETECT_SAMPLE_BYTES,
     detect_charset,
+    detect_charset_sync,
     get_str_from_first_brackets,
     get_timezone,
     guess_type,
+    guess_type_from_mappings,
     is_browser_user_agent,
     receive_all_data_in_one_call,
+    run_bounded_executor,
 )
 from asgi_webdav.property.xml import get_dict_from_xml
 from asgi_webdav.response.common import merge_vary_value
@@ -200,3 +208,239 @@ def test_merge_vary_value_dedupes_and_handles_empty() -> None:
     assert merge_vary_value(original, b"Accept-Encoding") == original
     assert merge_vary_value(b"*", b"Origin") == b"*"
     assert merge_vary_value(b"Origin", b"Accept-Encoding") == b"Origin, Accept-Encoding"
+
+
+def test_detect_charset_sync_and_sampling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "text.txt"
+    target.write_text("hello text " * 1000, encoding="utf-8")
+    assert detect_charset_sync("not-a-path", "text/plain") is None
+    assert detect_charset_sync(target, None) is None
+    assert detect_charset_sync(target, "application/octet-stream") is None
+    assert detect_charset_sync(target, "text/plain") is not None
+
+    target.write_bytes(b"a" * (CHARSET_DETECT_SAMPLE_BYTES + 100))
+    fed: list[int] = []
+
+    class FakeDetector:
+        done = False
+        result = {"confidence": 0.9, "encoding": "utf-8"}
+
+        def feed(self, chunk: bytes) -> None:
+            fed.append(len(chunk))
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(helpers_module, "UniversalDetector", FakeDetector)
+    assert detect_charset_sync(target, "text/plain") == "utf-8"
+    assert sum(fed) == CHARSET_DETECT_SAMPLE_BYTES
+
+
+def test_guess_type_from_mappings(tmp_path: Path) -> None:
+    path = tmp_path / "file.custom"
+    assert guess_type_from_mappings(
+        path,
+        enable=True,
+        filename_mapping={},
+        suffix_mapping={".custom": "text/custom"},
+    ) == ("text/custom", None)
+    assert (
+        guess_type_from_mappings(
+            path,
+            enable=False,
+            filename_mapping={},
+            suffix_mapping={".custom": "text/custom"},
+        )[0]
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_run_bounded_executor_success_and_error() -> None:
+    assert await run_bounded_executor(lambda: 42) == 42
+
+    def boom() -> None:
+        raise ValueError("boom")
+
+    with pytest.raises(ValueError):
+        await run_bounded_executor(boom)
+    assert await run_bounded_executor(lambda: "ok") == "ok"
+
+
+@pytest.mark.asyncio
+async def test_run_bounded_executor_cancel_releases_after_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(helpers_module, "PROPFIND_SHARD_CONCURRENCY", 1)
+    helpers_module._admissions.clear()
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking() -> str:
+        started.set()
+        release.wait(5)
+        return "first"
+
+    task = asyncio.create_task(run_bounded_executor(blocking))
+    await asyncio.get_running_loop().run_in_executor(None, started.wait, 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    ran: list[str] = []
+
+    def record() -> str:
+        ran.append("ran")
+        return "second"
+
+    async def second() -> str:
+        return await run_bounded_executor(record)
+
+    second_task = asyncio.create_task(second())
+    await asyncio.sleep(0.05)
+    assert ran == []
+    release.set()
+    assert await second_task == "second"
+    assert ran == ["ran"]
+
+
+@pytest.mark.asyncio
+async def test_loop_admission_cancel_paths() -> None:
+    admission = helpers_module._LoopAdmission(1)
+    await admission.acquire()
+
+    task = asyncio.create_task(admission.acquire())
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    admission.release()
+    assert admission.active == 0
+
+    await admission.acquire()
+    task = asyncio.create_task(admission.acquire())
+    await asyncio.sleep(0)
+    admission.release()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert admission.active == 0
+
+
+@pytest.mark.asyncio
+async def test_loop_admission_release_skips_done_waiter() -> None:
+    admission = helpers_module._LoopAdmission(1)
+    await admission.acquire()
+    cancelled = asyncio.get_running_loop().create_future()
+    cancelled.cancel()
+    admission.waiters.append(cancelled)
+
+    admission.release()
+
+    assert admission.active == 0
+    assert list(admission.waiters) == []
+
+
+@pytest.mark.asyncio
+async def test_run_bounded_executor_cancelled_after_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    helpers_module._admissions.clear()
+    loop = asyncio.get_running_loop()
+    cancelled = loop.create_future()
+    cancelled.cancel()
+    ran: list[str] = []
+
+    def executor_started(executor: Any, function: Any) -> Any:
+        ran.append(function())
+        return cancelled
+
+    monkeypatch.setattr(loop, "run_in_executor", executor_started)
+    with pytest.raises(asyncio.CancelledError):
+        await run_bounded_executor(lambda: "started")
+    await asyncio.sleep(0.01)
+
+    assert ran == ["started"]
+    assert helpers_module._admissions[loop].active == 0
+
+
+@pytest.mark.asyncio
+async def test_run_bounded_executor_cancelled_before_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    helpers_module._admissions.clear()
+    loop = asyncio.get_running_loop()
+    cancelled = loop.create_future()
+    cancelled.cancel()
+    monkeypatch.setattr(loop, "run_in_executor", lambda executor, function: cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await run_bounded_executor(lambda: 1)
+    await asyncio.sleep(0.01)
+    assert helpers_module._admissions[loop].active == 0
+
+
+def test_detect_charset_sync_done_and_low_confidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "large.txt"
+    target.write_bytes(b"a" * (CHARSET_DETECT_SAMPLE_BYTES + 10))
+    fed: list[int] = []
+
+    class DoneDetector:
+        done = False
+        result = {"confidence": 0.9, "encoding": "utf-8"}
+
+        def feed(self, chunk: bytes) -> None:
+            fed.append(len(chunk))
+            self.done = True
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(helpers_module, "UniversalDetector", DoneDetector)
+    assert detect_charset_sync(target, "text/plain") == "utf-8"
+    assert len(fed) == 1
+
+    class LowConfidenceDetector(DoneDetector):
+        result = {"confidence": 0.1, "encoding": "utf-8"}
+
+        def feed(self, chunk: bytes) -> None:
+            fed.append(len(chunk))
+
+    monkeypatch.setattr(helpers_module, "UniversalDetector", LowConfidenceDetector)
+    assert detect_charset_sync(target, "text/plain") is None
+
+
+@pytest.mark.asyncio
+async def test_run_bounded_executor_submit_failure_and_double_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    helpers_module._admissions.clear()
+    loop = asyncio.get_running_loop()
+
+    def failing_executor(executor: Any, function: Any) -> Any:
+        raise RuntimeError("executor unavailable")
+
+    monkeypatch.setattr(loop, "run_in_executor", failing_executor)
+    with pytest.raises(RuntimeError):
+        await run_bounded_executor(lambda: 1)
+    await asyncio.sleep(0.01)
+    assert helpers_module._admissions[loop].active == 0
+
+    helpers_module._admissions.clear()
+    captured: list[Any] = []
+    cancelled = loop.create_future()
+    cancelled.cancel()
+
+    def capture_executor(executor: Any, function: Any) -> Any:
+        captured.append(function)
+        return cancelled
+
+    monkeypatch.setattr(loop, "run_in_executor", capture_executor)
+    with pytest.raises(asyncio.CancelledError):
+        await run_bounded_executor(lambda: "late")
+    await asyncio.sleep(0.01)
+    assert captured
+    assert captured[0]() == "late"

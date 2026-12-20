@@ -20,6 +20,7 @@ from asgi_webdav.constants import (
     DEFAULT_PASSWORD,
     DEFAULT_PASSWORD_ANONYMOUS,
     DEFAULT_PERMISSIONS,
+    DEFAULT_PROVIDER_MAX_DEPTH,
     DEFAULT_SUFFIX_CONTENT_TYPE_MAPPING,
     DEFAULT_USERNAME,
     DEFAULT_USERNAME_ANONYMOUS,
@@ -102,6 +103,15 @@ class Provider:
     home_dir: bool = False
     read_only: bool = False
     ignore_property_extra: bool = True
+    max_depth: int = DEFAULT_PROVIDER_MAX_DEPTH
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.max_depth, bool)
+            or not isinstance(self.max_depth, int)
+            or self.max_depth < 1
+        ):
+            raise ValueError("provider_mapping[].max_depth must be a positive integer")
 
 
 @dataclass

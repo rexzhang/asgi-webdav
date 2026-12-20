@@ -11,8 +11,15 @@ import pytest
 from pytest_mock import MockerFixture
 
 from asgi_webdav.config import Config
-from asgi_webdav.constants import RESPONSE_DATA_BLOCK_SIZE, DAVPath, DAVUser
-from asgi_webdav.property import DAVProperty
+from asgi_webdav.constants import (
+    DEFAULT_PROVIDER_MAX_DEPTH,
+    RESPONSE_DATA_BLOCK_SIZE,
+    DAVPath,
+    DAVUser,
+)
+from asgi_webdav.exceptions import DAVExceptionPropfindFiniteDepth
+from asgi_webdav.helpers import PROPFIND_FANOUT_THRESHOLD
+from asgi_webdav.property import DAVProperty, PropfindMode
 from asgi_webdav.provider.file_system import (
     FileSystemProvider,
     _dav_response_body_stream,
@@ -79,6 +86,7 @@ async def test_load_extra_property_corrupt_json(tmp_path: Path) -> None:
     corrupt.write_text("{not valid json", encoding="utf-8")
 
     assert await _load_extra_property(corrupt) == {}
+    assert await _load_extra_property(tmp_path / "missing.json") == {}
 
 
 async def test_update_extra_property_corrupt_json(tmp_path: Path) -> None:
@@ -199,24 +207,25 @@ async def test_get_dav_property_d1_infinity_depth_exhausted(
     tmp_path: Path,
 ) -> None:
     provider = make_fs_provider(tmp_path)
-    # depth_limit <= 0 stops the walk (the provider never passes 0 for
-    # Depth:1 today, the guard protects the recursion contract)
     (tmp_path / "parent").mkdir()
     (tmp_path / "parent" / "sub").mkdir()
+    (tmp_path / "parent" / "sub" / "file.txt").write_text("x", encoding="utf-8")
 
-    request = create_dav_request_object(method="PROPFIND", path="/parent")
-    dav_properties: dict[DAVPath, DAVProperty] = {}
-    await provider._get_dav_property_d1_infinity(
-        dav_properties,
-        request,
-        DAVPath("/parent"),
-        tmp_path / "parent",
-        infinity=False,
-        depth_limit=0,
+    request = create_dav_request_object(
+        method="PROPFIND", path="/parent", headers={"depth": "infinity"}
     )
+    dav_properties: dict[DAVPath, DAVProperty] = {}
+    with pytest.raises(DAVExceptionPropfindFiniteDepth):
+        await provider._get_dav_property_d1_infinity(
+            dav_properties,
+            request,
+            DAVPath("/parent"),
+            tmp_path / "parent",
+            infinity=True,
+            depth_limit=1,
+        )
 
-    # only the immediate children were visited before the guard
-    assert sorted(p.raw for p in dav_properties) == ["/parent/sub"]
+    assert dav_properties == {}
 
 
 async def test_create_dav_property_obj_charset_detect(tmp_path: Path) -> None:
@@ -225,7 +234,8 @@ async def test_create_dav_property_obj_charset_detect(tmp_path: Path) -> None:
     target.write_text("charset probe", encoding="utf-8")
 
     request = create_dav_request_object(method="PROPFIND", path="/charset.txt")
-    request.propfind_only_fetch_basic = False
+    request.propfind_mode = PropfindMode.NAMED
+    request.propfind_basic_keys = {"getcontenttype"}
     request.propfind_extra_keys = []
 
     dav_property = await provider._create_dav_property_obj(
@@ -319,7 +329,7 @@ async def test_do_get_file_skips_sidecar(tmp_path: Path, mocker: MockerFixture) 
         '{"property": [[["ns1", "key1"], "v1"]]}', encoding="utf-8"
     )
     mocker.patch(
-        "asgi_webdav.provider.file_system._load_extra_property",
+        "asgi_webdav.provider.file_system._load_extra_property_sync",
         side_effect=AssertionError("GET must not load the sidecar"),
     )
 
@@ -352,7 +362,7 @@ async def test_do_head_skips_sidecar(tmp_path: Path, mocker: MockerFixture) -> N
         '{"property": [[["ns1", "key1"], "v1"]]}', encoding="utf-8"
     )
     mocker.patch(
-        "asgi_webdav.provider.file_system._load_extra_property",
+        "asgi_webdav.provider.file_system._load_extra_property_sync",
         side_effect=AssertionError("HEAD must not load the sidecar"),
     )
 
@@ -376,7 +386,7 @@ async def test_create_dav_property_obj_fetch_extra_default_loads_sidecar(
     )
 
     request = create_dav_request_object(method="PROPFIND", path="/prop.bin")
-    request.propfind_only_fetch_basic = False
+    request.propfind_mode = PropfindMode.NAMED
     request.propfind_extra_keys = [("ns1", "key1")]
 
     dav_property = await provider._create_dav_property_obj(
@@ -384,6 +394,47 @@ async def test_create_dav_property_obj_fetch_extra_default_loads_sidecar(
     )
 
     assert dav_property.extra_data == {("ns1", "key1"): "v1"}
+
+
+@pytest.mark.asyncio
+async def test_create_dav_property_obj_fetch_extra_false_offload_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import aiofiles.os as aiofiles_os
+
+    original_wrap = aiofiles_os.wrap
+    calls: list[Any] = []
+
+    def counting_wrap(function: Any) -> Any:
+        calls.append(function)
+        return original_wrap(function)
+
+    def unexpected_sidecar(*args: Any) -> Any:
+        raise AssertionError("basic property must not load sidecar")
+
+    monkeypatch.setattr(aiofiles_os, "wrap", counting_wrap)
+    monkeypatch.setattr(
+        "asgi_webdav.provider.file_system._load_extra_property_sync",
+        unexpected_sidecar,
+    )
+
+    target = tmp_path / "text.txt"
+    target.write_text("text", encoding="utf-8")
+    request = make_get_request("/text.txt")
+
+    provider = make_fs_provider(tmp_path)
+    prop = await provider._create_dav_property_obj(
+        request, DAVPath("/text.txt"), target, target.stat(), fetch_extra=False
+    )
+    assert prop.basic_data.content_type == "text/plain"
+    assert calls == []
+
+    charset_provider = make_fs_provider(tmp_path, charset_detect=True)
+    prop = await charset_provider._create_dav_property_obj(
+        request, DAVPath("/text.txt"), target, target.stat(), fetch_extra=False
+    )
+    assert prop.basic_data.content_charset is not None
+    assert len(calls) == 1
 
 
 # ---- unit: GET single-hop probe workers ----
@@ -1336,3 +1387,354 @@ async def test_do_put_multi_chunk_roundtrip(tmp_path: Path) -> None:
 
     assert await provider._do_put(request) == 201
     assert (tmp_path / "put.bin").read_bytes() == b"a" * 10 + b"b" * 10
+
+
+# ---- PROPFIND batch, selection and depth tests ----
+
+
+def make_propfind_request(
+    path: str, headers: dict[str, str] | None = None
+) -> DAVRequest:
+    request = create_dav_request_object(method="PROPFIND", path=path, headers=headers)
+    request.dist_src_path = DAVPath(path)
+    request.user = DAVUser("testuser", "password", ["+"], False)
+    return request
+
+
+def make_fs_provider_with(
+    tmp_root: Path,
+    *,
+    ignore_property_extra: bool = False,
+    max_depth: int = DEFAULT_PROVIDER_MAX_DEPTH,
+) -> FileSystemProvider:
+    config = Config()
+    return FileSystemProvider(
+        config=config,
+        prefix=DAVPath("/"),
+        uri=f"file://{tmp_root}",
+        home_dir=False,
+        read_only=False,
+        ignore_property_extra=ignore_property_extra,
+        max_depth=max_depth,
+    )
+
+
+@pytest.mark.asyncio
+async def test_propfind_allprop_dead_properties_and_depth(tmp_path: Path) -> None:
+    provider = make_fs_provider(tmp_path)
+    (tmp_path / "root.txt").write_text("root", encoding="utf-8")
+    (tmp_path / "dir" / "sub").mkdir(parents=True)
+    (tmp_path / "dir" / "a.txt").write_text("a", encoding="utf-8")
+    (tmp_path / "dir" / "sub" / "b.txt").write_text("b", encoding="utf-8")
+    provider._get_fs_properties_path(tmp_path / "dir" / "a.txt").write_text(
+        '{"property": [[["urn:x", "author"], "alice"]]}', encoding="utf-8"
+    )
+
+    request = make_propfind_request("/", {"depth": "infinity"})
+    result = await provider._do_propfind(request)
+    assert set(result) == {
+        DAVPath("/"),
+        DAVPath("/root.txt"),
+        DAVPath("/dir"),
+        DAVPath("/dir/a.txt"),
+        DAVPath("/dir/sub"),
+        DAVPath("/dir/sub/b.txt"),
+    }
+    assert result[DAVPath("/dir/a.txt")].extra_data == {("urn:x", "author"): "alice"}
+
+    result_d1 = await provider._do_propfind(make_propfind_request("/", {"depth": "1"}))
+    assert set(result_d1) == {DAVPath("/"), DAVPath("/root.txt"), DAVPath("/dir")}
+
+    result_d0 = await provider._do_propfind(make_propfind_request("/", {"depth": "0"}))
+    assert set(result_d0) == {DAVPath("/")}
+
+    result_default = await provider._do_propfind(make_propfind_request("/"))
+    assert len(result_default) == 6
+
+
+@pytest.mark.asyncio
+async def test_propfind_ignore_property_extra_true(tmp_path: Path) -> None:
+    provider = make_fs_provider_with(tmp_path, ignore_property_extra=True)
+    target = tmp_path / "a.txt"
+    target.write_text("a", encoding="utf-8")
+    provider._get_fs_properties_path(target).write_text(
+        '{"property": [[["urn:x", "author"], "alice"]]}', encoding="utf-8"
+    )
+
+    allprop = await provider._do_propfind(
+        make_propfind_request("/a.txt", {"depth": "0"})
+    )
+    prop = allprop[DAVPath("/a.txt")]
+    assert prop.extra_data == {}
+    assert prop.extra_not_found == []
+
+    named = make_propfind_request("/a.txt", {"depth": "0"})
+    named.propfind_mode = PropfindMode.NAMED
+    named.propfind_extra_keys = [("urn:x", "author")]
+    result = await provider._do_propfind(named)
+    prop = result[DAVPath("/a.txt")]
+    assert prop.extra_data == {}
+    assert prop.extra_not_found == [("urn:x", "author")]
+
+    include = make_propfind_request("/a.txt", {"depth": "0"})
+    include.propfind_include_keys = [("urn:x", "author")]
+    result = await provider._do_propfind(include)
+    prop = result[DAVPath("/a.txt")]
+    assert prop.extra_data == {}
+    assert prop.extra_not_found == [("urn:x", "author")]
+
+    propname = make_propfind_request("/a.txt", {"depth": "0"})
+    propname.propfind_mode = PropfindMode.PROPNAME
+    result = await provider._do_propfind(propname)
+    prop = result[DAVPath("/a.txt")]
+    assert prop.extra_data == {}
+    assert prop.basic_data.content_type == "application/octet-stream"
+
+
+@pytest.mark.asyncio
+async def test_propfind_named_propname_and_include(tmp_path: Path) -> None:
+    provider = make_fs_provider(tmp_path)
+    target = tmp_path / "a.txt"
+    target.write_text("hello", encoding="utf-8")
+    provider._get_fs_properties_path(target).write_text(
+        '{"property": [[["urn:x", "author"], "alice"], [["urn:x", "extra"], "v"]]}',
+        encoding="utf-8",
+    )
+
+    named = make_propfind_request("/a.txt", {"depth": "0"})
+    named.propfind_mode = PropfindMode.NAMED
+    named.propfind_basic_keys = {"displayname", "getcontenttype"}
+    named.propfind_extra_keys = [("urn:x", "author"), ("urn:x", "missing")]
+    result = await provider._do_propfind(named)
+    prop = result[DAVPath("/a.txt")]
+    assert prop.basic_data.content_type == "text/plain"
+    assert prop.extra_data == {("urn:x", "author"): "alice"}
+    assert prop.extra_not_found == [("urn:x", "missing")]
+
+    propname = make_propfind_request("/a.txt", {"depth": "0"})
+    propname.propfind_mode = PropfindMode.PROPNAME
+    result = await provider._do_propfind(propname)
+    prop = result[DAVPath("/a.txt")]
+    assert set(prop.extra_data) == {("urn:x", "author"), ("urn:x", "extra")}
+    assert prop.basic_data.content_type == "application/octet-stream"
+
+    include = make_propfind_request("/a.txt", {"depth": "0"})
+    include.propfind_include_keys = [("urn:x", "author"), ("urn:x", "missing")]
+    result = await provider._do_propfind(include)
+    prop = result[DAVPath("/a.txt")]
+    assert set(prop.extra_data) == {("urn:x", "author"), ("urn:x", "extra")}
+    assert prop.extra_not_found == [("urn:x", "missing")]
+
+
+@pytest.mark.asyncio
+async def test_propfind_max_depth_and_symlink_loop(tmp_path: Path) -> None:
+    (tmp_path / "dir" / "sub").mkdir(parents=True)
+    (tmp_path / "dir" / "sub" / "file.txt").write_text("x", encoding="utf-8")
+    provider = make_fs_provider_with(tmp_path, max_depth=1)
+    request = make_propfind_request("/", {"depth": "infinity"})
+    with pytest.raises(DAVExceptionPropfindFiniteDepth):
+        await provider._do_propfind(request)
+
+    provider_deep = make_fs_provider_with(
+        tmp_path, max_depth=DEFAULT_PROVIDER_MAX_DEPTH
+    )
+    (tmp_path / "dir" / "loop").symlink_to(tmp_path, target_is_directory=True)
+    result = await provider_deep._do_propfind(
+        make_propfind_request("/", {"depth": "infinity"})
+    )
+    assert DAVPath("/dir/loop") in result
+    assert DAVPath("/dir/loop/dir") not in result
+
+
+@pytest.mark.asyncio
+async def test_propfind_reserved_filtering(tmp_path: Path) -> None:
+    provider = make_fs_provider(tmp_path)
+    (tmp_path / "visible.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "hidden.davext").write_text("x", encoding="utf-8")
+    (tmp_path / "hidden.davtmp").write_text("x", encoding="utf-8")
+    (tmp_path / "hidden.WebDAV").write_text("x", encoding="utf-8")
+
+    result = await provider._do_propfind(make_propfind_request("/", {"depth": "1"}))
+    assert set(result) == {DAVPath("/"), DAVPath("/visible.txt")}
+    assert (
+        await provider._do_propfind(
+            make_propfind_request("/hidden.davext", {"depth": "0"})
+        )
+        == {}
+    )
+
+
+@pytest.mark.asyncio
+async def test_propfind_large_directory_sharding_and_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = make_fs_provider(tmp_path)
+    for i in range(PROPFIND_FANOUT_THRESHOLD + 2):
+        (tmp_path / f"file-{i:04d}.txt").write_text("x", encoding="utf-8")
+
+    calls: list[int] = []
+    from asgi_webdav.helpers import run_bounded_executor as original_run
+
+    async def counting_run(function: Any) -> Any:
+        calls.append(1)
+        return await original_run(function)
+
+    monkeypatch.setattr(
+        "asgi_webdav.provider.file_system.run_bounded_executor", counting_run
+    )
+    request = make_propfind_request("/", {"depth": "1"})
+    result = await provider._do_propfind(request)
+    assert len(result) == PROPFIND_FANOUT_THRESHOLD + 3
+    assert len(calls) == 4
+    assert list(result)[0] == DAVPath("/")
+    assert DAVPath("/file-0000.txt") in result
+    assert DAVPath("/file-0101.txt") in result
+
+    async def failing_run(function: Any) -> Any:
+        raise RuntimeError("executor unavailable")
+
+    monkeypatch.setattr(
+        "asgi_webdav.provider.file_system.run_bounded_executor", failing_run
+    )
+    fallback = await provider._do_propfind(make_propfind_request("/", {"depth": "1"}))
+    assert list(fallback) == list(result)
+
+
+def test_load_extra_property_sync_errors(tmp_path: Path) -> None:
+    from asgi_webdav.provider.file_system import _load_extra_property_sync
+
+    corrupt = tmp_path / "corrupt.json"
+    corrupt.write_text("{not valid json", encoding="utf-8")
+    assert _load_extra_property_sync(corrupt) == {}
+    assert _load_extra_property_sync(tmp_path) == {}
+    assert _load_extra_property_sync(tmp_path / "missing.json") == {}
+
+
+@pytest.mark.asyncio
+async def test_propfind_charset_default_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "text.txt"
+    target.write_text("text", encoding="utf-8")
+    provider = make_fs_provider(tmp_path, charset_detect=True)
+
+    monkeypatch.setattr(
+        "asgi_webdav.provider.file_system.detect_charset_sync",
+        lambda *args, **kwargs: None,
+    )
+    request = make_propfind_request("/text.txt", {"depth": "0"})
+    request.propfind_mode = PropfindMode.NAMED
+    request.propfind_basic_keys = {"getcontenttype"}
+    prop = await provider._create_dav_property_obj(
+        request, DAVPath("/text.txt"), target, target.stat()
+    )
+    assert prop.basic_data.content_charset == "utf-8"
+
+    get_request = make_get_request("/text.txt")
+    get_prop = await provider._create_dav_property_obj(
+        get_request, DAVPath("/text.txt"), target, target.stat(), fetch_extra=False
+    )
+    assert get_prop.basic_data.content_charset == "utf-8"
+
+
+@pytest.mark.asyncio
+async def test_propfind_depth_out_of_budget_reserved_only_and_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "dir").mkdir()
+    (tmp_path / "dir" / "hidden.davext").write_text("x", encoding="utf-8")
+    provider = make_fs_provider_with(tmp_path, max_depth=1)
+    result = await provider._do_propfind(
+        make_propfind_request("/", {"depth": "infinity"})
+    )
+    assert set(result) == {DAVPath("/"), DAVPath("/dir")}
+
+    real_scandir = os.scandir
+
+    def failing_scandir(path: Any) -> Any:
+        if Path(path) == tmp_path / "dir":
+            raise OSError("denied")
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", failing_scandir)
+    result = await provider._do_propfind(
+        make_propfind_request("/", {"depth": "infinity"})
+    )
+    assert set(result) == {DAVPath("/"), DAVPath("/dir")}
+
+
+@pytest.mark.asyncio
+async def test_propfind_entry_stat_and_scandir_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    visible = tmp_path / "visible.txt"
+    visible.write_text("x", encoding="utf-8")
+    broken = tmp_path / "broken.txt"
+    broken.symlink_to(tmp_path / "missing-target")
+    provider = make_fs_provider(tmp_path)
+
+    result = await provider._do_propfind(make_propfind_request("/", {"depth": "1"}))
+    assert set(result) == {DAVPath("/"), DAVPath("/visible.txt")}
+
+    def failing_scandir(path: Any) -> Any:
+        raise OSError("denied")
+
+    monkeypatch.setattr(os, "scandir", failing_scandir)
+    result = await provider._do_propfind(make_propfind_request("/", {"depth": "1"}))
+    assert set(result) == {DAVPath("/")}
+
+
+@pytest.mark.asyncio
+async def test_propfind_max_depth_zero_and_legacy_helpers(tmp_path: Path) -> None:
+    (tmp_path / "file.txt").write_text("x", encoding="utf-8")
+    provider = make_fs_provider(tmp_path)
+
+    request = make_propfind_request("/", {"depth": "1"})
+    request.propfind_max_depth = 0
+    with pytest.raises(DAVExceptionPropfindFiniteDepth):
+        await provider._do_propfind(request)
+
+    d0_request = make_propfind_request("/file.txt", {"depth": "0"})
+    prop = await provider._get_dav_property_d0(
+        d0_request, DAVPath("/file.txt"), tmp_path / "file.txt"
+    )
+    assert prop.href_path == DAVPath("/file.txt")
+
+    dav_properties: dict[DAVPath, DAVProperty] = {}
+    await provider._get_dav_property_d1_infinity(
+        dav_properties,
+        make_propfind_request("/missing", {"depth": "infinity"}),
+        DAVPath("/missing"),
+        tmp_path / "missing",
+        infinity=True,
+    )
+    assert dav_properties == {}
+
+    for index in range(PROPFIND_FANOUT_THRESHOLD + 2):
+        (tmp_path / f"large-{index:04d}.txt").write_text("x", encoding="utf-8")
+    large_properties: dict[DAVPath, DAVProperty] = {}
+    await provider._get_dav_property_d1_infinity(
+        large_properties,
+        make_propfind_request("/", {"depth": "infinity"}),
+        DAVPath("/"),
+        tmp_path,
+        infinity=False,
+    )
+    assert len(large_properties) == PROPFIND_FANOUT_THRESHOLD + 3
+    assert DAVPath("/") not in large_properties
+    assert DAVPath("/file.txt") in large_properties
+
+
+@pytest.mark.asyncio
+async def test_get_dav_property_d1_infinity_small_directory(tmp_path: Path) -> None:
+    provider = make_fs_provider(tmp_path)
+    (tmp_path / "file.txt").write_text("x", encoding="utf-8")
+    dav_properties: dict[DAVPath, DAVProperty] = {}
+    await provider._get_dav_property_d1_infinity(
+        dav_properties,
+        make_propfind_request("/", {"depth": "1"}),
+        DAVPath("/"),
+        tmp_path,
+        infinity=False,
+    )
+    assert set(dav_properties) == {DAVPath("/file.txt")}

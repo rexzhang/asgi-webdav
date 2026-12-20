@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import re
 
 import pytest
@@ -147,3 +149,75 @@ def test_merge_rules_with_none_rules_a() -> None:
     # a None rule is replaced, a set rule is extended
     assert DAVHideFileInDir._merge_rules(None, "b") == "b"
     assert DAVHideFileInDir._merge_rules("a", "b") == "a|b"
+
+
+@pytest.mark.asyncio
+async def test_hide_resolve_rule_cache_and_debug_logging(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    hide_file_in_dir = DAVHideFileInDir(Config())
+    assert hide_file_in_dir.get_rule_by_client_user_agent(CLIENT_UA_FIREFOX)
+    assert hide_file_in_dir.get_rule_by_client_user_agent("unknown-agent")
+
+    no_rules = DAVHideFileInDir(
+        generate_config_from_dict({"hide_file_in_dir": {"enable_default_rules": False}})
+    )
+    assert no_rules.get_rule_by_client_user_agent("unknown-agent") is None
+
+    pattern = await hide_file_in_dir.resolve_rule(CLIENT_UA_FIREFOX)
+    assert pattern is not None
+    assert await hide_file_in_dir.resolve_rule(CLIENT_UA_FIREFOX) is pattern
+
+    # second check inside the lock: a cache entry written while waiting
+    other = DAVHideFileInDir(Config())
+    await other._ua_to_rule_mapping_lock.acquire()
+    task = asyncio.create_task(other.resolve_rule("waiting-agent"))
+    await asyncio.sleep(0)
+    other._ua_to_rule_mapping["waiting-agent"] = re.compile(r".*\.hide$")
+    other._ua_to_rule_mapping_lock.release()
+    assert (await task).pattern == r".*\.hide$"  # type: ignore[union-attr]
+
+    with caplog.at_level(logging.DEBUG):
+        assert DAVHideFileInDir.is_match_file_name(r".*\.hide$", "file.hide")
+        assert not DAVHideFileInDir.is_match_file_name(
+            re.compile(r".*\.hide$"), "file.txt"
+        )
+        assert DAVHideFileInDir.is_match_file_name(r".*\.hide$", "other.hide")
+
+
+@pytest.mark.asyncio
+async def test_hide_rules_precompile_ua_and_file_patterns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = generate_config_from_dict(
+        {
+            "hide_file_in_dir": {
+                "enable_default_rules": False,
+                "user_rules": {
+                    "": r".*\.hide$",
+                    r"^CustomClient/": r"^custom.*",
+                },
+            }
+        }
+    )
+    hide_file_in_dir = DAVHideFileInDir(config)
+
+    assert hide_file_in_dir._compiled_rules
+    for rule in hide_file_in_dir._compiled_rules:
+        assert isinstance(rule.ua_pattern, re.Pattern)
+        assert isinstance(rule.file_pattern, re.Pattern)
+        assert isinstance(rule.raw_rule, str)
+    assert isinstance(hide_file_in_dir._compiled_basic_rule, re.Pattern)
+
+    def fail_re_match(*args: object, **kwargs: object) -> None:
+        raise AssertionError("UA matching must use precompiled patterns")
+
+    monkeypatch.setattr(re, "match", fail_re_match)
+    assert hide_file_in_dir.get_rule_by_client_user_agent("CustomClient/1")
+    assert hide_file_in_dir.get_rule_by_client_user_agent("unknown-agent")
+    custom_pattern = await hide_file_in_dir.resolve_rule("CustomClient/1")
+    assert custom_pattern is not None
+    assert custom_pattern.pattern == r".*\.hide$|^custom.*"
+    basic_pattern = await hide_file_in_dir.resolve_rule("unknown-agent")
+    assert basic_pattern is not None
+    assert basic_pattern.pattern == r".*\.hide$"

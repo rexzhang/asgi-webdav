@@ -18,6 +18,10 @@ class DAVRequestParseError(DAVException):
     pass
 
 
+class DAVExceptionPropfindFiniteDepth(DAVException):
+    pass
+
+
 class DAVExceptionConfig(DAVException):
     pass
 

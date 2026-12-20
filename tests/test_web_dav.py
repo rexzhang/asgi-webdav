@@ -15,6 +15,7 @@ from asgi_webdav.constants import (
     DAVPath,
     DAVRangeType,
     DAVResponseContentRange,
+    DAVUser,
 )
 from asgi_webdav.exceptions import DAVException, DAVExceptionProviderInitFailed
 from asgi_webdav.property import DAVProperty
@@ -86,7 +87,7 @@ def get_scope(
 
 
 def get_dav_app(
-    provider_mapping: list[dict[str, str]] | None = None,
+    provider_mapping: list[dict[str, Any]] | None = None,
     permissions: list[str] | None = None,
     account_mapping: list[dict[str, Any]] | None = None,
     compatibility: dict[str, str] | None = None,
@@ -394,6 +395,7 @@ async def test_do_propfind_bad_body_400() -> None:
 
     response = await handle_request(dav_app, "PROPFIND", "/", data=b"<not-xml")
     assert response.status == 400
+    assert b"malformed XML" in await get_response_content(response)
 
 
 async def test_do_propfind_not_found_404() -> None:
@@ -558,6 +560,33 @@ async def test_do_propfind_home_dir_hide(tmp_path: Path) -> None:
     content = await get_response_content(response)
     assert b"visible.txt" in content
     assert b"secret.davext" not in content
+
+
+async def test_collect_propfind_home_dir_apply_hide_false(tmp_path: Path) -> None:
+    home_root = tmp_path / "home"
+    user_home = home_root / USERNAME
+    user_home.mkdir(parents=True)
+    (user_home / "visible.txt").write_bytes(b"12345")
+    (user_home / "#recycle").write_bytes(b"12345")
+
+    dav_app = get_dav_app(
+        provider_mapping=[
+            {"prefix": "/~", "uri": f"file://{home_root}", "home_dir": "true"},
+        ]
+    )
+    provider = dav_app.web_dav.prefix_provider_mapping[0].provider
+    request = create_dav_request_object(
+        method="PROPFIND", path="/~", headers={"depth": "1"}
+    )
+    request.user = DAVUser(USERNAME, PASSWORD, ["+"], False)
+    request.update_distribute_info(provider.prefix)
+
+    properties, _ = await dav_app.web_dav._collect_propfind(
+        request, provider, provider.max_depth, apply_hide=False
+    )
+
+    assert DAVPath("/~/#recycle") in properties
+    assert DAVPath("/~/visible.txt") in properties
 
 
 async def test_do_get_basic_data_none_raises(mocker: MockerFixture) -> None:
@@ -800,7 +829,7 @@ async def test_create_dir_browser_content() -> None:
     webdav.timezone = ZoneInfo("UTC")
 
     webdav._hide_file_in_dir = MagicMock()
-    webdav._hide_file_in_dir.is_match_hide_file_in_dir = AsyncMock(return_value=False)
+    webdav._hide_file_in_dir.resolve_rule = AsyncMock(return_value=None)
 
     template = MagicMock()
     template.render.return_value = "<html>OK</html>"
@@ -855,3 +884,187 @@ async def test_create_dir_browser_content() -> None:
 
     assert args["items"][1]["is_collection"] is False
     assert args["items"][1]["name"] == "b_file"
+
+
+async def test_do_propfind_depth_infinity_multiprovider_and_child_lock() -> None:
+    dav_app = get_dav_app(
+        provider_mapping=[
+            {"prefix": "/", "uri": "memory:///"},
+            {"prefix": "/child", "uri": "memory:///"},
+            {"prefix": "/child/deep", "uri": "memory:///"},
+        ]
+    )
+    for path in ("/root.txt", "/child/file.txt", "/child/deep/deep.txt"):
+        response = await handle_request(dav_app, "PUT", path, data=b"12345")
+        assert response.status == 201
+
+    lock_response = await handle_request(
+        dav_app,
+        "LOCK",
+        "/child/deep/deep.txt",
+        data=LOCK_BODY,
+        headers={
+            "content-type": "application/xml",
+            "timeout": "Second-3600",
+            "depth": "0",
+        },
+    )
+    assert lock_response.status == 200
+    lock_token = lock_response.headers[b"Lock-Token"].decode("utf-8")
+
+    response = await handle_request(
+        dav_app, "PROPFIND", "/", headers={"depth": "infinity"}
+    )
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"/child/deep/deep.txt" in content
+    assert lock_token.encode("utf-8") in content
+
+    root = ElementTree.fromstring(content)
+    deep_response = None
+    for dav_response in root.findall("{DAV:}response"):
+        if dav_response.findtext("{DAV:}href") == "/child/deep/deep.txt":
+            deep_response = dav_response
+            break
+    assert deep_response is not None
+    hrefs = deep_response.findall(
+        "{DAV:}propstat/{DAV:}prop/{DAV:}lockdiscovery/{DAV:}activelock/"
+        "{DAV:}locktoken/{DAV:}href"
+    )
+    assert [href.text for href in hrefs] == [lock_token]
+
+
+async def test_do_propfind_depth_limit_403_xml() -> None:
+    dav_app = get_dav_app(
+        provider_mapping=[
+            {"prefix": "/", "uri": "memory:///", "max_depth": 1},
+            {"prefix": "/child", "uri": "memory:///"},
+        ]
+    )
+    response = await handle_request(dav_app, "PUT", "/child/file.txt", data=b"x")
+    assert response.status == 201
+
+    response = await handle_request(
+        dav_app, "PROPFIND", "/", headers={"depth": "infinity"}
+    )
+    assert response.status == 403
+    assert response.headers[b"Content-Type"] == b"application/xml"
+    assert b"propfind-finite-depth" in await get_response_content(response)
+
+
+async def test_do_propfind_missing_depth_defaults_to_infinity() -> None:
+    dav_app = get_dav_app()
+    response = await handle_request(dav_app, "MKCOL", "/dir")
+    assert response.status == 201
+    response = await handle_request(dav_app, "PUT", "/dir/file.txt", data=b"x")
+    assert response.status == 201
+
+    response = await handle_request(dav_app, "PROPFIND", "/dir")
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"/dir/file.txt" in content
+
+
+async def test_do_propfind_named_lockdiscovery_and_propname() -> None:
+    dav_app = get_dav_app()
+    response = await handle_request(dav_app, "PUT", "/file.txt", data=b"x")
+    assert response.status == 201
+
+    named_body = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<D:propfind xmlns:D="DAV:"><D:prop>'
+        b"<D:lockdiscovery/><D:displayname/></D:prop></D:propfind>"
+    )
+    response = await handle_request(
+        dav_app,
+        "PROPFIND",
+        "/file.txt",
+        data=named_body,
+        headers={"content-type": "application/xml", "depth": "0"},
+    )
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"<D:lockdiscovery/>" in content
+    assert b"404 Not Found" not in content
+    assert b"<D:getetag>" not in content
+
+    propname_body = (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<D:propfind xmlns:D="DAV:"><D:propname/></D:propfind>'
+    )
+    response = await handle_request(
+        dav_app,
+        "PROPFIND",
+        "/file.txt",
+        data=propname_body,
+        headers={"content-type": "application/xml", "depth": "0"},
+    )
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert b"<D:displayname/>" in content
+    assert b"<D:getcontentlength/>" in content
+    assert b"<D:lockdiscovery/>" in content
+    assert b"file.txt" not in content.replace(b"/file.txt", b"")
+
+
+async def test_do_propfind_child_budget_negative_with_grandchild() -> None:
+    dav_app = get_dav_app(
+        provider_mapping=[
+            {"prefix": "/", "uri": "memory:///", "max_depth": 1},
+            {"prefix": "/child", "uri": "memory:///"},
+            {"prefix": "/child/deep", "uri": "memory:///"},
+        ]
+    )
+    response = await handle_request(dav_app, "MKCOL", "/child/deep")
+    assert response.status in {201, 405}
+    response = await handle_request(dav_app, "PUT", "/child/deep/file", data=b"x")
+    assert response.status == 201
+
+    response = await handle_request(
+        dav_app, "PROPFIND", "/", headers={"depth": "infinity"}
+    )
+    assert response.status == 403
+    assert b"propfind-finite-depth" in await get_response_content(response)
+
+
+async def test_do_propfind_hide_disabled_and_duplicate_path() -> None:
+    dav_app = get_dav_app(
+        provider_mapping=[
+            {"prefix": "/", "uri": "memory:///"},
+            {"prefix": "/child", "uri": "memory:///"},
+        ]
+    )
+    dav_app.web_dav._hide_file_in_dir.enable = False
+    response = await handle_request(dav_app, "PROPFIND", "/", headers={"depth": "0"})
+    assert response.status == 207
+
+    root_provider = next(
+        item.provider
+        for item in dav_app.web_dav.prefix_provider_mapping
+        if item.prefix == DAVPath("/")
+    )
+    assert isinstance(root_provider, MemoryProvider)
+    root_provider.fs.add_node(DAVPath("/child"))
+    response = await handle_request(dav_app, "PROPFIND", "/", headers={"depth": "1"})
+    assert response.status == 207
+    content = await get_response_content(response)
+    assert content.count(b"<D:href>/child</D:href>") == 1
+
+
+async def test_webdav_do_propfind_wrapper_respects_request_budget() -> None:
+    dav_app = get_dav_app()
+    provider = dav_app.web_dav.prefix_provider_mapping[0].provider
+    request = create_dav_request_object(method="PROPFIND", path="/")
+    request.dist_src_path = DAVPath("/")
+    request.user = DAVUser("testuser", "", ["+"], False)
+    request.propfind_max_depth = 1
+    result = await dav_app.web_dav._do_propfind(request, provider)
+    assert set(result) == {DAVPath("/")}
+    assert request.propfind_max_depth == 1
+
+    request_default = create_dav_request_object(method="PROPFIND", path="/")
+    request_default.dist_src_path = DAVPath("/")
+    request_default.user = DAVUser("testuser", "", ["+"], False)
+    assert request_default.propfind_max_depth is None
+    await dav_app.web_dav._do_propfind(request_default, provider)
+    assert request_default.propfind_max_depth is None

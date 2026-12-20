@@ -3,9 +3,16 @@ from pathlib import Path
 import pytest
 
 from asgi_webdav.config import Config
-from asgi_webdav.constants import DAVDepth, DAVPath, DAVTime, DAVUser
+from asgi_webdav.constants import (
+    DEFAULT_PROVIDER_MAX_DEPTH,
+    DAVDepth,
+    DAVPath,
+    DAVTime,
+    DAVUser,
+)
 from asgi_webdav.property import DAVPropertyBasicData
 from asgi_webdav.provider.memory import MemoryFS, MemoryFSNode, MemoryProvider
+from asgi_webdav.request import DAVRequest
 
 from .kits.asgi import create_dav_request_object
 
@@ -312,3 +319,134 @@ async def test_do_proppatch_ignore_and_missing(tmp_path: Path) -> None:
     provider.ignore_property_extra = False
     response = await provider.do_proppatch(request)
     assert response.status == 404
+
+
+# ---- PROPFIND property selection and depth tests ----
+
+
+def make_memory_provider(
+    *, ignore_property_extra: bool = False, max_depth: int = DEFAULT_PROVIDER_MAX_DEPTH
+) -> MemoryProvider:
+    return MemoryProvider(
+        config=Config(),
+        prefix=DAVPath("/memory"),
+        uri="memory:///",
+        home_dir=False,
+        read_only=False,
+        ignore_property_extra=ignore_property_extra,
+        max_depth=max_depth,
+    )
+
+
+def make_memory_propfind_request(
+    path: str, headers: dict[str, str] | None = None
+) -> DAVRequest:
+    request = create_dav_request_object(method="PROPFIND", path=path, headers=headers)
+    request.dist_src_path = DAVPath(path.removeprefix("/memory"))
+    request.user = DAVUser("testuser", "password", ["+"], False)
+    return request
+
+
+@pytest.mark.asyncio
+async def test_memory_propfind_allprop_named_propname() -> None:
+    from asgi_webdav.property import PropfindMode
+
+    provider = make_memory_provider()
+    provider.fs.add_node(DAVPath("/dir"))
+    provider.fs.add_node(
+        DAVPath("/dir/file"),
+        content=b"x",
+        property_extra_data={("urn:x", "author"): "alice", ("urn:x", "v"): "1"},
+    )
+
+    request = make_memory_propfind_request("/memory/dir", {"depth": "1"})
+    result = await provider._do_propfind(request)
+    file_prop = result[DAVPath("/memory/dir/file")]
+    assert file_prop.extra_data == {
+        ("urn:x", "author"): "alice",
+        ("urn:x", "v"): "1",
+    }
+
+    named = make_memory_propfind_request("/memory/dir/file", {"depth": "0"})
+    named.propfind_mode = PropfindMode.NAMED
+    named.propfind_extra_keys = [("urn:x", "author"), ("urn:x", "missing")]
+    result = await provider._do_propfind(named)
+    prop = result[DAVPath("/memory/dir/file")]
+    assert prop.extra_data == {("urn:x", "author"): "alice"}
+    assert prop.extra_not_found == [("urn:x", "missing")]
+
+    propname = make_memory_propfind_request("/memory/dir/file", {"depth": "0"})
+    propname.propfind_mode = PropfindMode.PROPNAME
+    result = await provider._do_propfind(propname)
+    prop = result[DAVPath("/memory/dir/file")]
+    assert set(prop.extra_data) == {("urn:x", "author"), ("urn:x", "v")}
+
+    include = make_memory_propfind_request("/memory/dir/file", {"depth": "0"})
+    include.propfind_include_keys = [("urn:x", "author"), ("urn:x", "missing")]
+    result = await provider._do_propfind(include)
+    prop = result[DAVPath("/memory/dir/file")]
+    assert prop.extra_data == {
+        ("urn:x", "author"): "alice",
+        ("urn:x", "v"): "1",
+    }
+    assert prop.extra_not_found == [("urn:x", "missing")]
+
+
+@pytest.mark.asyncio
+async def test_memory_propfind_ignore_property_extra_and_depth() -> None:
+    from asgi_webdav.exceptions import DAVExceptionPropfindFiniteDepth
+    from asgi_webdav.property import PropfindMode
+
+    provider = make_memory_provider(ignore_property_extra=True)
+    provider.fs.add_node(
+        DAVPath("/file"),
+        content=b"x",
+        property_extra_data={("urn:x", "author"): "alice"},
+    )
+    request = make_memory_propfind_request("/memory/file", {"depth": "0"})
+    result = await provider._do_propfind(request)
+    assert result[DAVPath("/memory/file")].extra_data == {}
+
+    include = make_memory_propfind_request("/memory/file", {"depth": "0"})
+    include.propfind_include_keys = [("urn:x", "author")]
+    result = await provider._do_propfind(include)
+    prop = result[DAVPath("/memory/file")]
+    assert prop.extra_data == {}
+    assert prop.extra_not_found == [("urn:x", "author")]
+
+    named = make_memory_propfind_request("/memory/file", {"depth": "0"})
+    named.propfind_mode = PropfindMode.NAMED
+    named.propfind_extra_keys = [("urn:x", "author")]
+    result = await provider._do_propfind(named)
+    assert result[DAVPath("/memory/file")].extra_not_found == [("urn:x", "author")]
+
+    propname = make_memory_propfind_request("/memory/file", {"depth": "0"})
+    propname.propfind_mode = PropfindMode.PROPNAME
+    result = await provider._do_propfind(propname)
+    prop = result[DAVPath("/memory/file")]
+    assert prop.extra_data == {}
+    assert prop.extra_not_found == []
+
+    shallow = make_memory_provider(max_depth=1)
+    shallow.fs.add_node(DAVPath("/dir"))
+    shallow.fs.add_node(DAVPath("/dir/sub"))
+    shallow.fs.add_node(DAVPath("/dir/sub/file"), content=b"x")
+    with pytest.raises(DAVExceptionPropfindFiniteDepth):
+        await shallow._do_propfind(
+            make_memory_propfind_request("/memory/dir", {"depth": "infinity"})
+        )
+
+
+def test_memory_get_dav_property_without_policy() -> None:
+    provider = make_memory_provider()
+    provider.fs.add_node(
+        DAVPath("/file"),
+        content=b"x",
+        property_extra_data={("urn:x", "author"): "alice"},
+    )
+    node = provider.fs.get_node(DAVPath("/file"))
+    assert node is not None
+    request = make_memory_propfind_request("/memory/file", {"depth": "0"})
+    href, prop = provider._get_dav_property(request, node, DAVPath("/file"))
+    assert href == DAVPath("/memory/file")
+    assert prop.extra_data == {("urn:x", "author"): "alice"}

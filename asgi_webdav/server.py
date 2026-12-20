@@ -138,7 +138,7 @@ class DAVApp:
                 request.client_user_agent,
             )
         logger.debug(request.headers)
-        logger.debug(f"response header:{response.headers}")
+        logger.debug("response header:%s", response.headers)
         await sender.send(request)
 
     async def handle(

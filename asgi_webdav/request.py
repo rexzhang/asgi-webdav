@@ -34,7 +34,11 @@ from asgi_webdav.property.request_parser import (
     parse_propfind_body,
     parse_proppatch_body,
 )
-from asgi_webdav.property.types import DAVPropertyIdentity, DAVPropertyPatchEntry
+from asgi_webdav.property.types import (
+    DAVPropertyIdentity,
+    DAVPropertyPatchEntry,
+    PropfindMode,
+)
 from asgi_webdav.property.xml import get_dict_from_xml
 
 logger = getLogger(__name__)
@@ -422,11 +426,17 @@ def _parse_header_timeout(header_timeout: bytes | None) -> int:
 #    method is to be applied only to the resource ("Depth: 0"), to the
 #    resource and its internal members only ("Depth: 1"), or the resource
 #    and all its members ("Depth: infinity").
-def _parse_header_depth(header_depth: bytes | None) -> DAVDepth:
+def _parse_header_depth(
+    header_depth: bytes | None,
+    *,
+    default: DAVDepth = DAVDepth.ZERO,
+) -> DAVDepth:
     match header_depth:
-        case b"0" | None:
-            # default' value
+        case b"0":
             return DAVDepth.ZERO
+
+        case None:
+            return default
 
         case b"1":
             return DAVDepth.ONE
@@ -599,7 +609,10 @@ class DAVRequest:
 
     @cached_property
     def depth(self) -> DAVDepth:
-        return _parse_header_depth(self.headers.get(b"depth"))
+        default = (
+            DAVDepth.INFINITY if self.method == DAVMethod.PROPFIND else DAVDepth.ZERO
+        )
+        return _parse_header_depth(self.headers.get(b"depth"), default=default)
 
     @cached_property
     def overwrite(self) -> bool:
@@ -622,12 +635,13 @@ class DAVRequest:
         return DAVRequestIfRange(data)
 
     # propfind info ---
-    propfind_only_fetch_property_name: bool = False  # TODO!!!
-
-    propfind_fetch_all_property: bool = True
-    propfind_only_fetch_basic: bool = False
+    propfind_mode: PropfindMode = PropfindMode.ALLPROP
     propfind_basic_keys: set[str] = field(default_factory=set)
+    propfind_live_keys: set[str] = field(default_factory=set)
     propfind_extra_keys: list[DAVPropertyIdentity] = field(default_factory=list)
+    propfind_include_keys: list[DAVPropertyIdentity] = field(default_factory=list)
+    propfind_parse_error: str | None = None
+    propfind_max_depth: int | None = None
 
     # proppatch info ---
     proppatch_entries: list[DAVPropertyPatchEntry] = field(default_factory=list)
@@ -731,15 +745,13 @@ class DAVRequest:
 
     async def _parser_body_propfind(self) -> bool:
         parsed = parse_propfind_body(self.body)
-        if parsed is None:
-            return False
-
-        self.propfind_only_fetch_property_name = parsed.only_fetch_property_name
-        self.propfind_fetch_all_property = parsed.fetch_all_property
-        self.propfind_only_fetch_basic = parsed.only_fetch_basic
+        self.propfind_mode = parsed.mode
         self.propfind_basic_keys = parsed.basic_keys
+        self.propfind_live_keys = parsed.live_keys
         self.propfind_extra_keys = parsed.extra_keys
-        return True
+        self.propfind_include_keys = parsed.include_keys
+        self.propfind_parse_error = parsed.parse_error
+        return parsed.parse_error is None
 
     async def _parser_body_proppatch(self) -> bool:
         parsed = parse_proppatch_body(self.body)
@@ -823,13 +835,14 @@ class DAVRequest:
                 simple_fields += [
                     "depth",
                     "body_is_parsed_success",
-                    "propfind_only_fetch_property_name",
-                    "propfind_fetch_all_property",
-                    "propfind_only_fetch_basic",
+                    "propfind_mode",
+                    "propfind_parse_error",
                     "propfind_basic_keys",
+                    "propfind_live_keys",
                 ]
                 rich_fields += [
                     "propfind_extra_keys",
+                    "propfind_include_keys",
                 ]
 
             case DAVMethod.PROPPATCH:

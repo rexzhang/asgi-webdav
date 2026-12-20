@@ -1,10 +1,15 @@
 """Unit tests for shared property XML helpers."""
 
+import pytest
+
 from asgi_webdav.property import (
     allocate_namespace_prefix,
     get_dict_from_xml,
     get_xml_from_dict,
+    parse_xml_document,
     render_namespace_declarations,
+    render_propfind_finite_depth_error,
+    safe_body_preview,
 )
 from asgi_webdav.property.xml import quote_href, render_multistatus_document
 
@@ -33,6 +38,44 @@ def test_get_dict_from_xml_parses_dav_namespace() -> None:
 def test_get_dict_from_xml_invalid_or_wrong_root() -> None:
     assert get_dict_from_xml(b"", "propertyupdate") == {}
     assert get_dict_from_xml(PROPERTYUPDATE_XML, "propfind") == {}
+
+
+def test_parse_xml_document_errors_and_safe_preview() -> None:
+    assert parse_xml_document(b"", "propfind").error == "empty XML body"
+    assert parse_xml_document(b"<broken>", "propfind").error == "malformed XML"
+    assert (
+        parse_xml_document(
+            b'<!DOCTYPE foo [<!ENTITY x "y">]><D:propfind xmlns:D="DAV:"/>',
+            "propfind",
+        ).error
+        == "invalid XML content"
+    )
+    assert (
+        parse_xml_document(b"<foo/>", "propfind").error == "unexpected XML root element"
+    )
+    assert (
+        parse_xml_document(
+            b'<D:propfind xmlns:D="DAV:">text</D:propfind>', "propfind"
+        ).data.get("#text")
+        == "text"
+    )
+    assert (
+        parse_xml_document(
+            b'<D:propfind xmlns:D="DAV:">\xff\xfe</D:propfind>', "propfind"
+        ).error
+        == "malformed XML"
+    )
+    preview = safe_body_preview(b"a" * 300)
+    assert preview.endswith("...")
+    assert len(preview) == 203
+    assert "\ufffd" in safe_body_preview(b"\xff")
+
+
+def test_render_propfind_finite_depth_error() -> None:
+    assert render_propfind_finite_depth_error() == (
+        b'<?xml version="1.0" encoding="utf-8"?>'
+        b'<D:error xmlns:D="DAV:"><D:propfind-finite-depth/></D:error>'
+    )
 
 
 def test_get_xml_from_dict_short_empty_elements() -> None:
@@ -82,3 +125,30 @@ def test_render_multistatus_document_without_extra_namespaces() -> None:
         b'<?xml version="1.0" encoding="utf-8"?>'
         b'<D:multistatus xmlns:D="DAV:"><D:response/></D:multistatus>'
     )
+
+
+def test_parse_xml_document_empty_root_and_shape_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = parse_xml_document(b'<D:propfind xmlns:D="DAV:"/>', "propfind")
+    assert result.data == {"@xmlns": {"D": "DAV:"}}
+    assert result.error is None
+
+    monkeypatch.setattr("asgi_webdav.property.xml.xmltodict.parse", lambda *a, **k: [])
+    assert parse_xml_document(b"<x/>", "propfind").error == "invalid XML content"
+
+    monkeypatch.setattr(
+        "asgi_webdav.property.xml.xmltodict.parse",
+        lambda *a, **k: {"DAV::propfind": "text"},
+    )
+    assert parse_xml_document(b"<x/>", "propfind").error == "invalid XML content"
+
+
+def test_parse_xml_document_none_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "asgi_webdav.property.xml.xmltodict.parse",
+        lambda *a, **k: {"DAV::propfind": None},
+    )
+    result = parse_xml_document(b"<D:propfind/>", "propfind")
+    assert result.data == {}
+    assert result.error is None

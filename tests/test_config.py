@@ -19,6 +19,7 @@ from asgi_webdav.constants import (
     DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH,
     DEFAULT_PASSWORD_ANONYMOUS,
     DEFAULT_PERMISSIONS,
+    DEFAULT_PROVIDER_MAX_DEPTH,
     DEFAULT_USERNAME_ANONYMOUS,
     AppEntryParameters,
     DAVCreationDatePrecision,
@@ -381,3 +382,24 @@ def test_provider_put_buffer_max_size_key_ignored() -> None:
     )
     assert config.provider_mapping[0].prefix == "/fs"
     assert config.provider_mapping[0].uri == "file:///tmp/fs"
+
+
+def test_provider_max_depth_default_and_validation() -> None:
+    assert (
+        Provider(prefix="/", uri="file:///tmp").max_depth == DEFAULT_PROVIDER_MAX_DEPTH
+    )
+
+    config = generate_config_from_dict(
+        {
+            "provider_mapping": [
+                {"prefix": "/fs", "uri": "file:///tmp/fs", "max_depth": 5},
+            ],
+        }
+    )
+    assert config.provider_mapping[0].max_depth == 5
+
+    for invalid in (0, -1, True, "5"):
+        with pytest.raises((ValueError, TypeError)):
+            Provider(
+                prefix="/", uri="file:///tmp", max_depth=invalid  # type: ignore[arg-type]
+            )

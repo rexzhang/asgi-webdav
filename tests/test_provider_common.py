@@ -25,7 +25,7 @@ from asgi_webdav.constants import (
 )
 from asgi_webdav.exceptions import DAVCodingError, DAVException
 from asgi_webdav.lock import DAVLockKeeper
-from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
+from asgi_webdav.property import DAVProperty, DAVPropertyBasicData, PropfindMode
 from asgi_webdav.provider.common import DAVProvider, get_response_content_range
 from asgi_webdav.request import DAVRequest
 from asgi_webdav.response import DAVResponse
@@ -946,8 +946,6 @@ async def test_create_propfind_response(dav_provider: DAVProvider) -> None:
 
     request = create_dav_request_object(method="PROPFIND", path=locked_file.raw)
 
-    # fetch_all_property covers the union branch of basic keys
-    request.propfind_fetch_all_property = True
     result = await dav_provider.create_propfind_response(
         request,
         {
@@ -969,7 +967,7 @@ async def test_create_propfind_response(dav_provider: DAVProvider) -> None:
 
     # the request-keys branch of the basic keys selection: only the
     # requested basic properties are emitted
-    request.propfind_fetch_all_property = False
+    request.propfind_mode = PropfindMode.NAMED
     request.propfind_basic_keys = {"displayname"}
     result = await dav_provider.create_propfind_response(
         request, {free_file: make_dav_property(free_file, False)}
@@ -993,7 +991,6 @@ async def test_create_propfind_response_creationdate_precision_binding() -> None
 
     path = DEFAULT_PREFIX.add_child("entry.txt")
     request = create_dav_request_object(method="PROPFIND", path=path.raw)
-    request.propfind_fetch_all_property = True
 
     fixed_time = DAVTime(CREATIONDATE_TIMESTAMP)
     dav_property = DAVProperty(
@@ -2427,9 +2424,43 @@ async def test_create_propfind_response_snapshot_once_and_multi_lock(
     )
     spy = mocker.spy(dav_provider.lock_keeper, "snapshot")
     request = create_dav_request_object(method="PROPFIND", path=locked_file.raw)
-    request.propfind_fetch_all_property = True
     result = await dav_provider.create_propfind_response(
         request, {locked_file: make_dav_property(locked_file, False)}
     )
     assert spy.call_count == 1
     assert result.count(b"<D:activelock>") == 2
+
+
+@pytest.mark.asyncio
+async def test_create_propfind_response_render_offload_and_fallback(
+    dav_provider: DAVProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typing import Any
+
+    from asgi_webdav.helpers import PROPFIND_RENDER_OFFLOAD_THRESHOLD
+    from asgi_webdav.helpers import run_bounded_executor as original_run
+
+    paths = [
+        DEFAULT_PREFIX.add_child(f"offload-{index:04d}")
+        for index in range(PROPFIND_RENDER_OFFLOAD_THRESHOLD)
+    ]
+    properties = {path: make_dav_property(path, False) for path in paths}
+    request = create_dav_request_object(method="PROPFIND", path=paths[0].raw)
+
+    calls: list[int] = []
+
+    async def counting(function: Any) -> Any:
+        calls.append(1)
+        return await original_run(function)
+
+    monkeypatch.setattr("asgi_webdav.provider.common.run_bounded_executor", counting)
+    result = await dav_provider.create_propfind_response(request, properties)
+    assert len(calls) == 1
+    assert result.count(b"<D:response>") == PROPFIND_RENDER_OFFLOAD_THRESHOLD
+
+    async def failing(function: Any) -> Any:
+        raise RuntimeError("executor unavailable")
+
+    monkeypatch.setattr("asgi_webdav.provider.common.run_bounded_executor", failing)
+    fallback = await dav_provider.create_propfind_response(request, properties)
+    assert fallback == result
