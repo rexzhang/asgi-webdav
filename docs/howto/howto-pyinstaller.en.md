@@ -8,7 +8,7 @@ pip install "pyinstaller>=6.21"
 ```
 
 Note: the standalone build does not bundle the LDAP auth backend (bonsai) and
-the WebHDFS provider (httpx/httpx-kerberos) — both need native C libraries that
+the WebHDFS provider (httpx2/httpx2-kerberos) — both need native C libraries that
 are not available on every target platform. The application degrades
 gracefully at runtime when they are missing.
 

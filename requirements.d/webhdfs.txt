@@ -1,2 +1,2 @@
-httpx
-httpx-kerberos
+httpx2~=2.18
+httpx2-kerberos~=2.1

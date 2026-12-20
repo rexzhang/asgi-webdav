@@ -7,8 +7,8 @@ from typing import Any, TypedDict, cast
 from urllib.parse import quote, urlencode
 
 try:
-    import httpx
-    from httpx_kerberos import HTTPKerberosAuth  # type: ignore
+    import httpx2
+    from httpx2_kerberos import HTTPKerberosAuth  # type: ignore
 
     _HTTPX_AVAILABLE = True
 except ImportError:
@@ -63,12 +63,12 @@ class WebHDFSProvider(DAVProvider):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         if not _HTTPX_AVAILABLE:
             raise DAVExceptionProviderInitFailed(
-                "httpx and httpx_kerberos are required for WebHDFSProvider, please check your installation"
+                "httpx2 and httpx2_kerberos are required for WebHDFSProvider, please check your installation"
             )
 
         super().__init__(*args, **kwargs)
         self.uri = self.uri.rstrip("/")
-        self.client = httpx.AsyncClient(auth=HTTPKerberosAuth())
+        self.client = httpx2.AsyncClient(auth=HTTPKerberosAuth())
 
     def __repr__(self) -> str:
         return self.uri
@@ -100,7 +100,7 @@ class WebHDFSProvider(DAVProvider):
             response.raise_for_status()
             data = response.json()
 
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             logger.exception("Exception in get dav property d1 infinity.")
             return
 
@@ -144,7 +144,7 @@ class WebHDFSProvider(DAVProvider):
         url_path = self._get_url_path(path, username)
         try:
             _, status = await self._do_filestatus(request, url_path, username=username)
-        except httpx.HTTPStatusError as exc:
+        except httpx2.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 return None
             raise
@@ -250,7 +250,7 @@ class WebHDFSProvider(DAVProvider):
 
             return dav_properties
 
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             logger.exception("Exception in do propfind.")
             return dav_properties
 
@@ -294,9 +294,9 @@ class WebHDFSProvider(DAVProvider):
             response.raise_for_status()
             return 201
 
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             logger.exception("Exception in do mkcol.")
-            if isinstance(error, httpx.HTTPStatusError):
+            if isinstance(error, httpx2.HTTPStatusError):
                 return error.response.status_code
             return 500
 
@@ -366,9 +366,9 @@ class WebHDFSProvider(DAVProvider):
                 response_content_range,
             )
 
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             logger.exception("Exception in do get.")
-            if isinstance(error, httpx.HTTPStatusError):
+            if isinstance(error, httpx2.HTTPStatusError):
                 return error.response.status_code, None, None, None
             return 500, None, None, None
 
@@ -412,9 +412,9 @@ class WebHDFSProvider(DAVProvider):
             )
             return 200, dav_property.basic_data
 
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             logger.exception("Exception in do head.")
-            if isinstance(error, httpx.HTTPStatusError):
+            if isinstance(error, httpx2.HTTPStatusError):
                 return error.response.status_code, None
             return 500, None
 
@@ -433,7 +433,7 @@ class WebHDFSProvider(DAVProvider):
             response.raise_for_status()
             return 204
 
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             logger.exception("Exception in do delete.")
             return 424
 
@@ -467,9 +467,9 @@ class WebHDFSProvider(DAVProvider):
             logger.info("client disconnected, abort upload")
             return 400
 
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             logger.exception("Exception in do put.")
-            if isinstance(error, httpx.HTTPStatusError):
+            if isinstance(error, httpx2.HTTPStatusError):
                 return error.response.status_code
             return 500
 
@@ -505,7 +505,7 @@ class WebHDFSProvider(DAVProvider):
             try:
                 response = await self.client.delete(actual_url)
                 response.raise_for_status()
-            except httpx.HTTPError:
+            except httpx2.HTTPError:
                 # Not able to overwrite
                 logger.exception("Exception in do move.")
                 return 403
@@ -525,9 +525,9 @@ class WebHDFSProvider(DAVProvider):
                 return 204
             return 201
 
-        except httpx.HTTPError as error:
+        except httpx2.HTTPError as error:
             logger.exception("Exception in do move.")
-            if isinstance(error, httpx.HTTPStatusError):
+            if isinstance(error, httpx2.HTTPStatusError):
                 return error.response.status_code
             return 500
 
@@ -539,7 +539,7 @@ class WebHDFSProvider(DAVProvider):
                 request,
                 self._get_url_path(request.dist_src_path.parent, request.user.username),
             )
-        except httpx.HTTPStatusError:
+        except httpx2.HTTPStatusError:
             parent_exists = False
         try:
             status_state, file_status = await self._do_filestatus(
@@ -547,7 +547,7 @@ class WebHDFSProvider(DAVProvider):
                 self._get_url_path(request.dist_src_path, request.user.username),
             )
             is_collection = file_status.get("type") == "DIRECTORY"
-        except httpx.HTTPStatusError:
+        except httpx2.HTTPStatusError:
             is_collection = False
             file_exists = False
         return parent_exists, file_exists, is_collection
@@ -562,7 +562,7 @@ class WebHDFSProvider(DAVProvider):
                 request,
                 self._get_url_path(request.dist_dst_path.parent, request.user.username),
             )
-        except httpx.HTTPStatusError:
+        except httpx2.HTTPStatusError:
             parent_exists = False
         if not parent_exists:
             return False, False, False
@@ -574,7 +574,7 @@ class WebHDFSProvider(DAVProvider):
                 request,
                 self._get_url_path(request.dist_dst_path, request.user.username),
             )
-        except httpx.HTTPStatusError:
+        except httpx2.HTTPStatusError:
             file_exists = False
         return parent_exists, equal_paths, file_exists
 

@@ -76,6 +76,9 @@
         - Wheels now bundle OpenLDAP/SASL/Kerberos/OpenSSL (macOS 15+, cp315 included), fixing the import failure on Python 3.15
     - build(deps): upgrade xmltodict from 1.0.x to 1.1.x
         - Require ~=1.1.1 in requirements.d/basic.txt and verify XML/PROPFIND compatibility
+    - build(deps): migrate WebHDFS client from httpx to httpx2
+        - Require httpx2~=2.18 and httpx2-kerberos~=2.1 in requirements.d/webhdfs.txt
+        - Switch WebHDFSProvider and perf dependency checks to httpx2
 - Development:
     - feat(cli): add asgi-webdav version subcommand printing the bare version (same output as -V); planned to grow into an engineering diagnostics mode later
     - fix(cli): `--logging-no-use-colors` takes effect when used alone (was mis-mapped to the datetime switch)

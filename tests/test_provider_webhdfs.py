@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
+import httpx2
 import pytest
 
 from asgi_webdav.config import Config, DAVLockConfig
@@ -50,7 +50,7 @@ def mock_provider(mock_config: MagicMock) -> WebHDFSProvider:
         read_only=False,
         ignore_property_extra=False,
     )
-    # AsyncMock stands in for the typed httpx.AsyncClient; Any keeps the
+    # AsyncMock stands in for the typed httpx2.AsyncClient; Any keeps the
     # mock attribute access (return_value etc.) statically reachable
     provider.client = cast(Any, AsyncMock())
     return provider
@@ -151,10 +151,10 @@ async def test_lock_parent_and_target_hooks(
     )
 
     mock_response.raise_for_status = MagicMock(
-        side_effect=httpx.HTTPStatusError(
+        side_effect=httpx2.HTTPStatusError(
             "404",
-            request=httpx.Request("GET", "http://example.com"),
-            response=httpx.Response(404),
+            request=httpx2.Request("GET", "http://example.com"),
+            response=httpx2.Response(404),
         )
     )
     assert (
@@ -167,13 +167,13 @@ async def test_lock_parent_and_target_hooks(
     )
 
     mock_response.raise_for_status = MagicMock(
-        side_effect=httpx.HTTPStatusError(
+        side_effect=httpx2.HTTPStatusError(
             "500",
-            request=httpx.Request("GET", "http://example.com"),
-            response=httpx.Response(500),
+            request=httpx2.Request("GET", "http://example.com"),
+            response=httpx2.Response(500),
         )
     )
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(httpx2.HTTPStatusError):
         await mock_provider._parent_collection_exists(fake_request, DAVPath("/error"))
 
 
@@ -382,7 +382,7 @@ async def test_do_delete_http_error(
 
     mock_response = AsyncMock()
     mock_response.raise_for_status = MagicMock(
-        side_effect=httpx.HTTPStatusError(
+        side_effect=httpx2.HTTPStatusError(
             "error", request=MagicMock(), response=MagicMock(status_code=500)
         )
     )
@@ -441,7 +441,7 @@ async def test_do_filestatus_failure(
     mock_response = AsyncMock()
     mock_response.status_code = 404
     mock_response.raise_for_status = MagicMock(
-        side_effect=httpx.HTTPStatusError(
+        side_effect=httpx2.HTTPStatusError(
             message="Error",
             request=MagicMock(),
             response=MagicMock(status_code=404),
@@ -452,7 +452,7 @@ async def test_do_filestatus_failure(
     mock_provider.client.get.return_value = mock_response  # type: ignore[attr-defined]
 
     url_path = DAVPath("/notfound.txt")
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(httpx2.HTTPStatusError):
         await mock_provider._do_filestatus(fake_request, url_path)
 
 
@@ -828,7 +828,7 @@ async def test_get_dav_property_d1_infinity_http_error(
     mock_provider: WebHDFSProvider, fake_request: DAVRequest
 ) -> None:
     mock_provider.client.get = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.ConnectError("connection failed")
+        side_effect=httpx2.ConnectError("connection failed")
     )
 
     dav_properties: dict[DAVPath, DAVProperty] = {}
@@ -847,7 +847,7 @@ async def test_do_propfind_http_error(
     mock_provider: WebHDFSProvider, fake_request: DAVRequest
 ) -> None:
     mock_provider.client.get = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.ConnectError("connection failed")
+        side_effect=httpx2.ConnectError("connection failed")
     )
 
     result = await mock_provider._do_propfind(fake_request)
@@ -861,7 +861,7 @@ async def test_do_delete_transport_error(
 ) -> None:
     mock_provider._precheck_source = AsyncMock(return_value=(True, True, False))  # type: ignore[method-assign]
     mock_provider.client.delete = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.ConnectError("connection failed")
+        side_effect=httpx2.ConnectError("connection failed")
     )
 
     result = await mock_provider._do_delete(fake_request)
@@ -878,7 +878,7 @@ async def test_do_mkcol_http_status_error(
 
     mock_response = AsyncMock()
     mock_response.raise_for_status = MagicMock(
-        side_effect=httpx.HTTPStatusError(
+        side_effect=httpx2.HTTPStatusError(
             "error", request=MagicMock(), response=MagicMock(status_code=403)
         )
     )
@@ -896,7 +896,7 @@ async def test_do_mkcol_transport_error(
     fake_request.body_is_parsed_success = False
     mock_provider._precheck_source = AsyncMock(return_value=(True, False, False))  # type: ignore[method-assign]
     mock_provider.client.put = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.ConnectError("connection failed")
+        side_effect=httpx2.ConnectError("connection failed")
     )
 
     result = await mock_provider._do_mkcol(fake_request)
@@ -909,7 +909,7 @@ async def test_do_get_http_status_error(
     mock_provider: WebHDFSProvider, fake_request: DAVRequest
 ) -> None:
     mock_provider._get_dav_property_d0 = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.HTTPStatusError(
+        side_effect=httpx2.HTTPStatusError(
             "error", request=MagicMock(), response=MagicMock(status_code=404)
         )
     )
@@ -929,7 +929,7 @@ async def test_do_get_transport_error(
     mock_provider: WebHDFSProvider, fake_request: DAVRequest
 ) -> None:
     mock_provider._get_dav_property_d0 = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.ConnectError("connection failed")
+        side_effect=httpx2.ConnectError("connection failed")
     )
 
     status, basic_data, generator, content_range = await mock_provider._do_get(
@@ -947,7 +947,7 @@ async def test_do_head_http_status_error(
     mock_provider: WebHDFSProvider, fake_request: DAVRequest
 ) -> None:
     mock_provider._get_dav_property_d0 = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.HTTPStatusError(
+        side_effect=httpx2.HTTPStatusError(
             "error", request=MagicMock(), response=MagicMock(status_code=404)
         )
     )
@@ -963,7 +963,7 @@ async def test_do_head_transport_error(
     mock_provider: WebHDFSProvider, fake_request: DAVRequest
 ) -> None:
     mock_provider._get_dav_property_d0 = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.ConnectError("connection failed")
+        side_effect=httpx2.ConnectError("connection failed")
     )
 
     status, basic_data = await mock_provider._do_head(fake_request)
@@ -978,7 +978,7 @@ async def test_do_put_http_status_error(
 ) -> None:
     mock_provider._precheck_source = AsyncMock(return_value=(True, False, False))  # type: ignore[method-assign]
     mock_provider.client.put = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.HTTPStatusError(
+        side_effect=httpx2.HTTPStatusError(
             "error", request=MagicMock(), response=MagicMock(status_code=409)
         )
     )
@@ -1006,7 +1006,7 @@ async def test_do_put_transport_error(
 ) -> None:
     mock_provider._precheck_source = AsyncMock(return_value=(True, False, False))  # type: ignore[method-assign]
     mock_provider.client.put = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.ConnectError("connection failed")
+        side_effect=httpx2.ConnectError("connection failed")
     )
 
     result = await mock_provider._do_put(fake_request)
@@ -1022,7 +1022,7 @@ async def test_do_move_http_status_error(
     mock_provider._precheck_destination = AsyncMock(return_value=(True, False, False))  # type: ignore[method-assign]
 
     mock_provider.client.put = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.HTTPStatusError(
+        side_effect=httpx2.HTTPStatusError(
             "error", request=MagicMock(), response=MagicMock(status_code=409)
         )
     )
@@ -1040,7 +1040,7 @@ async def test_do_move_transport_error(
     mock_provider._precheck_destination = AsyncMock(return_value=(True, False, False))  # type: ignore[method-assign]
 
     mock_provider.client.put = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.ConnectError("connection failed")
+        side_effect=httpx2.ConnectError("connection failed")
     )
 
     result = await mock_provider._do_move(fake_request)
@@ -1056,7 +1056,7 @@ async def test_do_move_overwrite_delete_fails(
     mock_provider._precheck_destination = AsyncMock(return_value=(True, False, True))  # type: ignore[method-assign]
 
     mock_provider.client.delete = AsyncMock(  # type: ignore[method-assign]
-        side_effect=httpx.ConnectError("connection failed")
+        side_effect=httpx2.ConnectError("connection failed")
     )
 
     result = await mock_provider._do_move(fake_request)
@@ -1109,8 +1109,8 @@ def _ok_response(payload: dict[str, Any] | None = None) -> MagicMock:
     return response
 
 
-def _status_error(status_code: int = 404) -> httpx.HTTPStatusError:
-    return httpx.HTTPStatusError(
+def _status_error(status_code: int = 404) -> httpx2.HTTPStatusError:
+    return httpx2.HTTPStatusError(
         "error", request=MagicMock(), response=MagicMock(status_code=status_code)
     )
 
@@ -1124,9 +1124,9 @@ def test_optional_dependency_missing_raises_init_failed(
 ) -> None:
     import asgi_webdav.provider.webhdfs as webhdfs_module
 
-    # a None entry in sys.modules makes "import httpx" raise ImportError;
+    # a None entry in sys.modules makes "import httpx2" raise ImportError;
     # load a private copy so the real module (and its classes) stay untouched
-    monkeypatch.setitem(sys.modules, "httpx", None)
+    monkeypatch.setitem(sys.modules, "httpx2", None)
     spec = importlib.util.spec_from_file_location(
         "_webhdfs_without_httpx", Path(webhdfs_module.__file__)
     )

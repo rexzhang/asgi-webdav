@@ -29,7 +29,7 @@ REQUIRED_IMPORTS: tuple[str, ...] = (
     "uvicorn",
     "aiofiles",
     "pytest",
-    "httpx",
+    "httpx2",
 )
 MARKER_NAME = ".perf-venv-sync.json"
 MARKER_SCHEMA_VERSION = 1
