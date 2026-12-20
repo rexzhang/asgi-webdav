@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import sys
 from pathlib import Path
@@ -13,7 +14,6 @@ from asgi_webdav.runtime import RuntimeInfo, is_gil_reopened, parse_runtime_log
 from tools.perf import cli as cli_module
 from tools.perf import compat as compat_module
 from tools.perf import interpreters as interpreters_module
-from tools.perf import server as server_module
 from tools.perf.bench import BenchContext
 from tools.perf.compat import (
     ACCEPT_ENCODING_HEADER,
@@ -249,7 +249,7 @@ def test_verify_resource_content_success(
         )
     )
     monkeypatch.setattr(
-        compat_module.http.client,
+        http.client,
         "HTTPConnection",
         lambda *args, **kwargs: connection,
     )
@@ -301,7 +301,7 @@ def test_verify_resource_content_failures(
 ) -> None:
     connection = _FakeConnection(response)
     monkeypatch.setattr(
-        compat_module.http.client,
+        http.client,
         "HTTPConnection",
         lambda *args, **kwargs: connection,
     )
@@ -317,7 +317,7 @@ def test_verify_resource_content_connection_failure(
 ) -> None:
     connection = _FakeConnection(error=OSError("refused"))
     monkeypatch.setattr(
-        compat_module.http.client,
+        http.client,
         "HTTPConnection",
         lambda *args, **kwargs: connection,
     )
@@ -335,7 +335,7 @@ def test_verify_resource_content_constructor_failure(
         raise ValueError("bad port")
 
     monkeypatch.setattr(
-        compat_module.http.client,
+        http.client,
         "HTTPConnection",
         failing_connection,
     )
@@ -396,7 +396,7 @@ def test_probe_ready_validation(
 ) -> None:
     connection = _FakeConnection(response)
     monkeypatch.setattr(
-        server_module.http.client,
+        http.client,
         "HTTPConnection",
         lambda *args, **kwargs: connection,
     )
@@ -409,7 +409,7 @@ def test_probe_ready_connection_failure(
 ) -> None:
     connection = _FakeConnection(error=OSError("refused"))
     monkeypatch.setattr(
-        server_module.http.client,
+        http.client,
         "HTTPConnection",
         lambda *args, **kwargs: connection,
     )
@@ -423,7 +423,7 @@ def test_probe_ready_constructor_failure(
         raise ValueError("bad port")
 
     monkeypatch.setattr(
-        server_module.http.client,
+        http.client,
         "HTTPConnection",
         failing_connection,
     )
@@ -678,7 +678,7 @@ def test_preflight_marks_gil_reopened(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     interp = _interp(free_threaded=True, gil_enabled=True)
-    monkeypatch.setattr(cli_module.Settings, "load", lambda: _settings(tmp_path))
+    monkeypatch.setattr(Settings, "load", lambda: _settings(tmp_path))
     monkeypatch.setattr(
         cli_module,
         "discover_interpreters",

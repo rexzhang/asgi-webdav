@@ -76,6 +76,11 @@
         - response/common.py centralizes header helpers and shared response types; dedicated response, compression, senders, and hide modules replace the monolith
     - refactor(response): consolidate compression and sender modules
         - merge codecs and negotiation into compression.py, move response compression decisions there, rename model.py to response.py, and move compression config validators from constants.py into config.py
+    - ci: exclude tools changes from coverage workflow
+        - Skip Check pytest triggers when only tools/ files change
+    - test: fix mypy strict errors in perf compat and server tests
+        - Patch http.client.HTTPConnection directly and use Settings in perf compat tests
+        - Cast ASGI test callables in compression lifespan wrapper tests
 
 ## 2.3.0 - 20261104
 

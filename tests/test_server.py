@@ -2,7 +2,7 @@ import json
 import logging
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from asgi_middleware_static_file import ASGIMiddlewareStaticFile
@@ -438,13 +438,13 @@ async def test_compression_lifespan_wrapper_logs_runtime_on_startup(
         ]
     )
 
-    async def receive() -> dict[str, Any]:
+    async def receive() -> Any:
         return next(messages)
 
-    async def send(message: dict[str, Any]) -> None:
+    async def send(message: Any) -> None:
         pass
 
-    await wrapper({"type": "lifespan"}, receive, send)
+    await wrapper(cast(Any, {"type": "lifespan"}), receive, send)
     runtime_logs = [
         record.getMessage()
         for record in caplog.records
@@ -463,16 +463,16 @@ async def test_compression_lifespan_wrapper_logs_runtime_once_on_request(
     async def fake_app(scope: Any, receive: Any, send: Any) -> None:
         forwarded.append(scope["type"])
 
-    async def receive() -> dict[str, Any]:
+    async def receive() -> Any:
         return {"type": "http.disconnect"}
 
-    async def send(message: dict[str, Any]) -> None:
+    async def send(message: Any) -> None:
         pass
 
     wrapper = CompressionLifespanWrapper(fake_app, config)
     caplog.set_level(logging.INFO, logger="asgi_webdav.runtime")
-    await wrapper({"type": "http"}, receive, send)
-    await wrapper({"type": "http"}, receive, send)
+    await wrapper(cast(Any, {"type": "http"}), receive, send)
+    await wrapper(cast(Any, {"type": "http"}), receive, send)
     runtime_logs = [
         record.getMessage()
         for record in caplog.records
