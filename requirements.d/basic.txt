@@ -12,6 +12,9 @@ dataclass-wizard[dotenv]~=1.0.0
 # misc
 chardet
 
+# lazy import
+lazy-imports~=1.2
+
 # CLI
 click
 dataclass-click

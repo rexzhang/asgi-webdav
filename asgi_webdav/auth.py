@@ -6,9 +6,11 @@ import hashlib
 import re
 from base64 import b64decode
 from logging import getLogger
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import parse_qs
 from uuid import uuid4
+
+from lazy_imports import LazyModule as _LazyModule
 
 from asgi_webdav.cache import (
     DAVCacheBypass,
@@ -23,16 +25,22 @@ from asgi_webdav.request import DAVRequest
 from asgi_webdav.response import DAVResponse
 from asgi_webdav.template import TemplateLoader
 
-bonsai: Any | None = None
-bonsai_exception: Any | None = None
-try:
-    import bonsai
-    from bonsai import errors as bonsai_exception
-except ImportError:
-    bonsai = None
-    bonsai_exception = None
-
 logger = getLogger(__name__)
+
+_bonsai = _LazyModule(
+    "from bonsai import LDAPClient, AuthenticationError, AuthMethodNotSupported",
+    name=__name__,
+)
+
+if TYPE_CHECKING:
+    from bonsai import (  # noqa: F401
+        AuthenticationError,
+        AuthMethodNotSupported,
+        LDAPClient,
+    )
+else:
+    __getattr__ = _bonsai.__getattr__
+
 
 """
 Ref:
@@ -163,10 +171,10 @@ class DAVPassword:
         <ldap>#1#{ldap-uri}#{ldap-mechanism}#{ldap-user}
         <ldap>#1#ldaps:/your.domain.com#SIMPLE#uid=user-ldap,cn=users,dc=rexzhang,dc=myds,dc=me
         """
-        if bonsai is None or bonsai_exception is None:
+        try:
+            client = _bonsai.LDAPClient(self.data[2])
+        except ImportError:
             return False, "Please install LDAP module: pip install -U ASGIWebDAV[ldap]"
-
-        client = bonsai.LDAPClient(self.data[2])
         client.set_credentials(self.data[3], user=self.data[4], password=password)
         try:
             conn = await client.connect(is_async=True)
@@ -180,9 +188,9 @@ class DAVPassword:
             #     return False
             conn.close()
 
-        except bonsai_exception.AuthenticationError:
+        except _bonsai.AuthenticationError:
             return False, "LDAP Authentication Error"
-        except bonsai_exception.AuthMethodNotSupported:
+        except _bonsai.AuthMethodNotSupported:
             return False, "LDAP auth method not supported"
 
         return True, None
@@ -194,13 +202,14 @@ class DAVPassword:
         <ldap>#2#{ldap-uri}#{ldap-params}#{ldap-user}
         <ldap>#2#ldaps:/your.domain.com#cert_policy=try#uid={username},cn=users,cn=accounts,dc=domain,dc=tld
         """
-        if bonsai is None or bonsai_exception is None:
+        try:
+            client = _bonsai.LDAPClient(self.data[2])
+        except ImportError:
             return False, "Please install LDAP module: pip install -U ASGIWebDAV[ldap]"
 
         cert_policy = parse_qs(self.data[3]).get("cert_policy", ["try"])[0]
         bind_dn = self.data[4].format(username=username)
 
-        client = bonsai.LDAPClient(self.data[2])
         client.set_credentials("SIMPLE", user=bind_dn, password=password)
         client.set_cert_policy(cert_policy)
 
@@ -208,9 +217,9 @@ class DAVPassword:
             conn = await client.connect(is_async=True)
             conn.close()
 
-        except bonsai_exception.AuthenticationError:
+        except _bonsai.AuthenticationError:
             return False, "LDAP Authentication Error"
-        except bonsai_exception.AuthMethodNotSupported:
+        except _bonsai.AuthMethodNotSupported:
             return False, "LDAP auth method not supported"
 
         return True, None

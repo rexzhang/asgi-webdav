@@ -62,11 +62,10 @@ PROBE_IMPORTS: tuple[str, ...] = (
     "httptools",
     "uvicorn",
     "profiling.sampling",
-    "bonsai",
 )
 
 _PROBE_SCRIPT = f"""
-import json, sys, sysconfig
+import importlib.util, json, sys, sysconfig
 data = {{
     "version": sys.version.split()[0],
     "free_threaded": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
@@ -81,6 +80,10 @@ for name in {PROBE_IMPORTS!r}:
         data[name.replace(".", "_")] = True
     except Exception:
         data[name.replace(".", "_")] = False
+try:
+    data["bonsai"] = importlib.util.find_spec("bonsai") is not None
+except Exception:
+    data["bonsai"] = False
 try:
     data["gil_enabled"] = sys._is_gil_enabled()
 except Exception:

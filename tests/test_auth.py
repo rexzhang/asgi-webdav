@@ -1,12 +1,16 @@
 import hashlib
 import re
+import subprocess
+import sys
 from base64 import b64encode
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 import pytest
 from icecream import ic
 
+import asgi_webdav.auth as auth_module
 from asgi_webdav.auth import DAVAuth, DAVPassword, DAVPasswordType, HTTPDigestAuth
 from asgi_webdav.cache import DAVCacheType
 from asgi_webdav.config import Config, generate_config_from_dict
@@ -181,6 +185,47 @@ def test_dev_password_class() -> None:
         "<ldap>#2#ldaps://your.domain.com#cert_policy=try#uid={username},cn=users,dc=domain,dc=tld"
     )
     assert pw_obj.type == DAVPasswordType.LDAP
+
+
+def test_auth_import_does_not_load_bonsai() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    code = (
+        "import sys; import asgi_webdav.auth as auth; "
+        "print('bonsai' in sys.modules, "
+        "'LDAPClient' in auth.__dict__, "
+        "'__all__' in auth.__dict__, "
+        "callable(auth.__dict__.get('__getattr__')))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "False False False True"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ldap_password",
+    [
+        "<ldap>#1#ldaps://example.com#SIMPLE#uid=user,dc=example,dc=com",
+        "<ldap>#2#ldaps://example.com#cert_policy=try#uid={username},dc=example,dc=com",
+    ],
+)
+async def test_ldap_authentication_reports_missing_bonsai(
+    monkeypatch: pytest.MonkeyPatch, ldap_password: str
+) -> None:
+    class _MissingBonsai:
+        def __getattr__(self, name: str) -> Any:
+            raise ImportError(name)
+
+    monkeypatch.setattr(auth_module, "_bonsai", _MissingBonsai())
+    pw_obj = DAVPassword(ldap_password)
+    valid, message = await pw_obj.check_ldap_password("user", PASSWORD)
+    assert not valid
+    assert message == "Please install LDAP module: pip install -U ASGIWebDAV[ldap]"
 
 
 async def _test_basic_authentication_basic(config_object: dict[str, Any]) -> None:

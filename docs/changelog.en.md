@@ -46,6 +46,9 @@
         - Verify PUT smoke bytes and Content-Length header on read-back, count one validation error per workload, and validate OPTIONS readiness headers
     - fix(tools): lazy-load perf config in the guest runner
         - Avoid importing config_gen and project runtime dependencies when the bare guest interpreter loads the bench matrix
+    - fix(auth): lazy-load LDAP backend to avoid GIL reopening
+        - Defer bonsai with lazy-imports until LDAP authentication; add lazy-imports~=1.2 to runtime dependencies
+        - Check bonsai availability in the perf probe with find_spec instead of importing it
     - chore(tools): remove the FT+JIT performance leg and JIT control pass
         - Drop the FT+JIT VM variant and nojit A/B control from bench/compat/setup, JIT detection and metadata from interpreter probes, and the nogil+jit py-versions axis
         - Prune JIT samples and metadata from the rolling baseline snapshot

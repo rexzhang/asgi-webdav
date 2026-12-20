@@ -168,6 +168,11 @@ def test_probe_script_imports_optional_stack_before_gil_read() -> None:
         assert repr(name) in _PROBE_SCRIPT
 
 
+def test_probe_script_checks_bonsai_without_import() -> None:
+    assert "bonsai" not in PROBE_IMPORTS
+    assert 'find_spec("bonsai")' in _PROBE_SCRIPT
+
+
 def test_probe_interpreter_parses_gil_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
