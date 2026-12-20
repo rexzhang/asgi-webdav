@@ -12,17 +12,17 @@ working:
         ☐ 更新文档 @wip
         ☐ 使用 TOML 方便添加注释的特性, 增加各种使用场景配置范例 @long-term
         ☐ 以 TOML 下的可读性为标准,适当调整配置文件结构 @long-term
-    ☐ 重构Lock 实现
+    ✔ 重构Lock 实现 @done(26-12-19 22:25)
         - DAVLockKeeper 后续整体重构锁机制（目标：性能与 FT/free-threading）
-        ☐ 支持 multi-token
+        ✔ 支持 multi-token @done(26-12-19 22:25)
             - create_propfind_response() 仅报告第一把锁 (asgi_webdav/provider/common.py:458-465)
-        ☐ If 头条件求值增加严格模式开关 request_ifs_strict (RFC 4918 §10.4.6, asgi_webdav/provider/common.py:271)
-        ☐ do_lock 仅支持简单 If 头 TOKEN 条件, 其余抛 NotImplementedError (asgi_webdav/provider/common.py:1153)
-        ☐ LOCK 的 parent 不存在时应返回 409 (RFC 4918 §9.10.4, asgi_webdav/provider/common.py:1147)
-        ☐ UNLOCK 的 token 不匹配时应返回 409 + lock-token-matches-request-uri (RFC 4918 §9.11.1, asgi_webdav/provider/common.py:1268)
-        ☐ DAVLockTimeoutMaxValue 常量改为可配置 (asgi_webdav/constants.py:448)
+        ✔ If 头条件求值增加严格模式开关 request_ifs_strict (RFC 4918 §10.4.6, asgi_webdav/provider/common.py:271) @done(26-12-19 22:25)
+        ✔ do_lock 仅支持简单 If 头 TOKEN 条件, 其余抛 NotImplementedError (asgi_webdav/provider/common.py:1153) @done(26-12-19 22:25)
+        ✔ LOCK 的 parent 不存在时应返回 409 (RFC 4918 §9.10.4, asgi_webdav/provider/common.py:1147) @done(26-12-19 22:25)
+        ✔ UNLOCK 的 token 不匹配时应返回 409 + lock-token-matches-request-uri (RFC 4918 §9.11.1, asgi_webdav/provider/common.py:1268) @done(26-12-19 22:25)
+        ✔ DAVLockTimeoutMaxValue 常量改为可配置 (asgi_webdav/constants.py:448) @done(26-12-19 22:25)
         ☐ lock_ifs 实际不会出现多个 DAVRequestIf, 考虑精简代码提升性能 (asgi_webdav/request.py:493)
-        ☐ If 头中解析失败的片段被静默丢弃 (asgi_webdav/request.py:233)
+        ✔ If 头中解析失败的片段被静默丢弃 (asgi_webdav/request.py:233) @done(26-12-19 22:25)
     ☐ 梳理 PROPFIND 等 XML 解析和生成代码 @low
         ☐ D1 PROPFIND 目录枚举批量化 + allprop dead properties
             - 单跳 worker 完成 stat(base)+scandir+批量 DirEntry.stat+sidecar 名字集合判定, 替换 5+N 跳(26-10-31 已定位病灶: fs provider PROPFIND 每条目一次 sidecar exists() 线程池往返 ~60ms/1000 条目); DirEntry.stat 同步调用移出事件循环

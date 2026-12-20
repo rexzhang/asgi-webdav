@@ -49,7 +49,7 @@ def _make_entry(
     content_type: str | None = None,
     extra_data: dict[DAVPropertyIdentity, str] | None = None,
     extra_not_found: list[DAVPropertyIdentity] | None = None,
-    lock_obj: DAVLockObj | None = None,
+    lock_objs: tuple[DAVLockObj, ...] = (),
     creation_date: DAVTime | None = None,
 ) -> PropfindEntry:
     dav_property = DAVProperty(
@@ -66,7 +66,7 @@ def _make_entry(
         extra_data=extra_data if extra_data is not None else {},
         extra_not_found=extra_not_found if extra_not_found is not None else [],
     )
-    return PropfindEntry(dav_property=dav_property, lock_obj=lock_obj)
+    return PropfindEntry(dav_property=dav_property, lock_objs=lock_objs)
 
 
 def _make_lock(
@@ -310,7 +310,7 @@ def test_render_extra_not_found_all_invalid_skipped() -> None:
 
 def test_render_lockdiscovery_exclusive_full() -> None:
     lock_obj = _make_lock(scope=DAVLockScope.EXCLUSIVE)
-    entry = _make_entry("/prefix/locked", display_name="locked", lock_obj=lock_obj)
+    entry = _make_entry("/prefix/locked", display_name="locked", lock_objs=(lock_obj,))
 
     result = render_propfind_multistatus([entry], None)
 
@@ -345,7 +345,7 @@ def test_render_lockdiscovery_exclusive_full() -> None:
 
 def test_render_lockdiscovery_shared_and_lockroot_quoted() -> None:
     lock_obj = _make_lock(href="/prefix/a b", scope=DAVLockScope.SHARED)
-    entry = _make_entry("/prefix/a b", display_name="a b", lock_obj=lock_obj)
+    entry = _make_entry("/prefix/a b", display_name="a b", lock_objs=(lock_obj,))
 
     result = render_propfind_multistatus([entry], None)
 
@@ -355,6 +355,35 @@ def test_render_lockdiscovery_shared_and_lockroot_quoted() -> None:
     content = result.decode("utf-8")
     assert content.index("</D:prop>") > content.index("<D:lockdiscovery>")
     assert content.index("<D:lockdiscovery>") > content.index("<D:displayname>")
+    _parse(result)
+
+
+def test_render_lockdiscovery_multiple_locks_preserve_order() -> None:
+    second_token = UUID("fedcba98-7654-3210-fedc-ba9876543210")
+    lock_obj1 = _make_lock(scope=DAVLockScope.EXCLUSIVE)
+    lock_obj2 = DAVLockObj(
+        owner="owner-2",
+        path=DAVPath("/prefix/locked"),
+        depth=DAVDepth.ZERO,
+        token=second_token,
+        scope=DAVLockScope.SHARED,
+        timeout=1800,
+    )
+    entry = _make_entry(
+        "/prefix/locked",
+        display_name="locked",
+        lock_objs=(lock_obj1, lock_obj2),
+    )
+
+    result = render_propfind_multistatus([entry], None)
+
+    assert result.count(b"<D:lockdiscovery>") == 1
+    assert result.count(b"<D:activelock>") == 2
+    token1 = str(FIXED_TOKEN).encode()
+    token2 = str(second_token).encode()
+    assert result.index(token1) < result.index(token2)
+    assert b"<D:lockscope><D:exclusive/></D:lockscope>" in result
+    assert b"<D:lockscope><D:shared/></D:lockscope>" in result
     _parse(result)
 
 
@@ -385,7 +414,7 @@ def test_render_escaping_and_newline_preservation() -> None:
         scope=DAVLockScope.EXCLUSIVE,
         timeout=3600,
     )
-    locked = PropfindEntry(dav_property=entry.dav_property, lock_obj=lock_obj)
+    locked = PropfindEntry(dav_property=entry.dav_property, lock_objs=(lock_obj,))
 
     result = render_propfind_multistatus([locked], None)
 
@@ -483,4 +512,4 @@ def test_propfind_entry_is_immutable() -> None:
     entry = _make_entry("/fs/a", display_name="a")
 
     with pytest.raises(AttributeError):
-        entry.lock_obj = None  # type: ignore[misc]
+        entry.lock_objs = ()  # type: ignore[misc]

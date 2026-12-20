@@ -73,7 +73,7 @@ def _build_propfind_entries(entries: int) -> list[PropfindEntry]:
                     is_collection=False,
                     basic_data=basic_data,
                 ),
-                lock_obj=None,
+                lock_objs=(),
             )
         )
     return result

@@ -26,6 +26,7 @@ from asgi_webdav.constants import (
     AppEntryParameters,
     DAVCompressLevel,
     DAVCreationDatePrecision,
+    DAVLockTimeoutMaxValue,
     LoggingLevel,
 )
 
@@ -197,6 +198,23 @@ class Compatibility:
 
 
 @dataclass
+class DAVLockConfig:
+    timeout_max: int = DAVLockTimeoutMaxValue
+    request_ifs_strict: bool = False
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.timeout_max, bool)
+            or not isinstance(self.timeout_max, int)
+            or not 0 < self.timeout_max <= DAVLockTimeoutMaxValue
+        ):
+            raise ValueError(
+                "dav_lock.timeout_max must be a positive integer not greater than "
+                f"{DAVLockTimeoutMaxValue}"
+            )
+
+
+@dataclass
 class Config(JSONWizard):
     # auth
     account_mapping: list[User] = field(default_factory=list)
@@ -228,6 +246,7 @@ class Config(JSONWizard):
     sentry_dsn: str | None = None
 
     compatibility: Compatibility = field(default_factory=Compatibility)
+    dav_lock: DAVLockConfig = field(default_factory=DAVLockConfig)
 
     def _update_from_env_config(self, env_config: EnvConfig) -> None:
         # account_mapping

@@ -114,6 +114,7 @@ root object
 | logging                  | other    | `Logging`               | `"Logging()"`             |
 | sentry_dsn               | other    | `str`                   | `None`                    |
 | compatibility            | response | `Compatibility`         | `Compatibility()`         |
+| dav_lock                 | lock     | `DAVLockConfig`         | `DAVLockConfig()`         |
 
 ## for Compatibility
 
@@ -128,6 +129,23 @@ The `compatibility` section controls client compatibility formatting.
 ```toml
 [compatibility]
 creationdate_precision = "second"
+```
+
+## for Lock
+
+The `dav_lock` section controls WebDAV lock behavior.
+
+| Key | Use For | Value Type | Default Value |
+| --- | --- | --- | --- |
+| `timeout_max` | LOCK / refresh maximum timeout in seconds | `int` | `4294967295` (RFC 4918 §10.7 upper bound) |
+| `request_ifs_strict` | Use RFC 4918 §10.4 If header evaluation and token submission semantics | `bool` | `false` |
+
+`timeout_max` must be a positive integer not greater than `4294967295`. `Infinite`, missing, or invalid client timeouts use this upper bound for new locks; explicit values above it are clamped. A LOCK refresh without a valid Timeout keeps the lock's current timeout.
+
+```toml
+[dav_lock]
+timeout_max = 4294967295
+request_ifs_strict = false
 ```
 
 ## for Template System

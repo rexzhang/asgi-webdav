@@ -53,3 +53,8 @@ enable = true
 # Optional: control PROPFIND DAV:creationdate formatting for legacy clients
 # [compatibility]
 # creationdate_precision = "second"
+
+# Optional: WebDAV lock behavior
+# [dav_lock]
+# timeout_max = 4294967295
+# request_ifs_strict = false

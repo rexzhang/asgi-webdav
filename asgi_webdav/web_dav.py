@@ -15,7 +15,11 @@ from asgi_webdav.constants import (
     DAVResponseContentType,
     DAVTime,
 )
-from asgi_webdav.exceptions import DAVException, DAVExceptionProviderInitFailed
+from asgi_webdav.exceptions import (
+    DAVException,
+    DAVExceptionProviderInitFailed,
+    DAVRequestParseError,
+)
 from asgi_webdav.helpers import get_timezone, is_browser_user_agent
 from asgi_webdav.property import DAVProperty
 from asgi_webdav.provider.common import DAVProvider
@@ -191,6 +195,12 @@ class WebDAV:
 
         # parser body
         await request.parser_body()
+        if request.headers.get(b"if") is not None:
+            try:
+                request.lock_ifs
+            except DAVRequestParseError as exc:
+                logger.debug(f"invalid If header: {exc}")
+                return DAVResponse(400, content=str(exc).encode())
         logger.debug(request)
 
         # call method

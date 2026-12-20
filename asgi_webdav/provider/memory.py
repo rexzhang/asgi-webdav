@@ -399,6 +399,19 @@ class MemoryProvider(DAVProvider):
 
         return node.property_basic_data.etag
 
+    async def _parent_collection_exists(
+        self, request: DAVRequest, parent_dist_path: DAVPath
+    ) -> bool:
+        async with self.fs_lock:
+            node = self.fs.get_node(parent_dist_path)
+        return node is not None and node.is_folder
+
+    async def _lock_target_exists(
+        self, request: DAVRequest, target_dist_path: DAVPath
+    ) -> bool:
+        async with self.fs_lock:
+            return self.fs.get_node(target_dist_path) is not None
+
     async def _get_res_etag_from_res_dist_path(
         self, res_dist_path: DAVPath, username: str | None = None
     ) -> str:

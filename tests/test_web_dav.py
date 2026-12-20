@@ -90,6 +90,7 @@ def get_dav_app(
     permissions: list[str] | None = None,
     account_mapping: list[dict[str, Any]] | None = None,
     compatibility: dict[str, str] | None = None,
+    dav_lock: dict[str, Any] | None = None,
 ) -> DAVApp:
     if account_mapping is None:
         account_mapping = [
@@ -110,6 +111,8 @@ def get_dav_app(
     }
     if compatibility is not None:
         config_object["compatibility"] = compatibility
+    if dav_lock is not None:
+        config_object["dav_lock"] = dav_lock
     return DAVApp(generate_config_from_dict(config_object))
 
 
@@ -274,7 +277,7 @@ async def test_distribute_lock() -> None:
     assert response.status == 201
 
     response = await handle_request(dav_app, "LOCK", "/file", data=LOCK_BODY)
-    assert response.status == 201
+    assert response.status == 200
     assert response.headers[b"Lock-Token"].startswith(b"opaquelocktoken:")
     assert b"lockdiscovery" in await get_response_content(response)
 
@@ -286,7 +289,37 @@ async def test_distribute_unlock_unknown_token() -> None:
 
     headers = {"lock-token": f"<opaquelocktoken:{uuid4()}>"}
     response = await handle_request(dav_app, "UNLOCK", "/file", headers=headers)
-    assert response.status == 403
+    assert response.status == 409
+    content = response.content
+    assert isinstance(content, bytes)
+    assert b"lock-token-matches-request-uri" in content
+
+
+async def test_distribute_lock_unmapped_201() -> None:
+    dav_app = get_dav_app()
+    response = await handle_request(dav_app, "LOCK", "/new-file", data=LOCK_BODY)
+    assert response.status == 201
+
+
+async def test_distribute_invalid_if_header_400() -> None:
+    dav_app = get_dav_app()
+    response = await handle_request(dav_app, "PUT", "/file", headers={"if": "("})
+    assert response.status == 400
+
+
+async def test_distribute_strict_if_precondition_412() -> None:
+    dav_app = get_dav_app(dav_lock={"request_ifs_strict": True})
+    response = await handle_request(dav_app, "PUT", "/file", data=b"12345")
+    assert response.status == 201
+
+    response = await handle_request(
+        dav_app,
+        "PUT",
+        "/file",
+        data=b"new",
+        headers={"if": '(["wrong-etag"])'},
+    )
+    assert response.status == 412
 
 
 async def test_distribute_options() -> None:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import urllib.parse
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from logging import getLogger
 from typing import Any
@@ -15,6 +15,7 @@ from asgi_webdav.constants import (
     DAVPath,
     DAVRangeType,
     DAVRequestIf,
+    DAVRequestIfCondition,
     DAVRequestIfConditionType,
     DAVRequestRange,
     DAVResponseBodyStream,
@@ -23,7 +24,7 @@ from asgi_webdav.constants import (
 )
 from asgi_webdav.exceptions import DAVCodingError, DAVException
 from asgi_webdav.helpers import receive_all_data_in_one_call
-from asgi_webdav.lock import DAVLockKeeper
+from asgi_webdav.lock import DAVLockKeeper, DAVLockSnapshot
 from asgi_webdav.property import (
     DAVProperty,
     DAVPropertyBasicData,
@@ -34,7 +35,11 @@ from asgi_webdav.property.propfind_response import (
     PropfindEntry,
     render_propfind_multistatus,
 )
-from asgi_webdav.property.xml import get_xml_from_dict
+from asgi_webdav.property.xml import (
+    get_xml_from_dict,
+    quote_href,
+    render_multistatus_document,
+)
 from asgi_webdav.request import DAVRequest
 from asgi_webdav.response import DAVResponse
 
@@ -42,6 +47,26 @@ logger = getLogger(__name__)
 
 _MESSAGE_PROVIDER_READ_ONLY = b"Provider is read-only"
 _MESSAGE_PROVIDER_CROSS_NOT_ALLOWED = b"Do not allow cross provider instance"
+
+
+def _parse_lock_token(data: str) -> UUID | None:
+    try:
+        return UUID(data)
+    except ValueError:
+        return None
+
+
+def _iter_positive_lock_tokens(request_ifs: list[DAVRequestIf]) -> Iterator[UUID]:
+    for request_if in request_ifs:
+        for condition_and_group in request_if.conditions:
+            for condition in condition_and_group:
+                if (
+                    condition.is_not is False
+                    and condition.type == DAVRequestIfConditionType.TOKEN
+                ):
+                    token = _parse_lock_token(condition.data)
+                    if token is not None:
+                        yield token
 
 
 def get_response_content_range(
@@ -230,27 +255,37 @@ class DAVProvider:
         request_ifs: list[DAVRequestIf],
         res_paths: list[DAVPath],
         extra_lock_objs: Collection[DAVLockObj] = (),
+        snapshot: DAVLockSnapshot | None = None,
     ) -> tuple[bool, bool]:
         """check DAVRequestIf list with res_paths.
         - return: locked, precondition_failed
         """
-        unchecked_tokens = set()
+        if snapshot is None:
+            snapshot = self.lock_keeper.snapshot()
+        if not request_ifs and snapshot.is_empty and not extra_lock_objs:
+            return False, False
+
+        unchecked_tokens: set[UUID] = set()
         for res_path in res_paths:
             unchecked_tokens.update(
-                [
-                    lock_obj.token
-                    for lock_obj in await self.lock_keeper.get_lock_objs_from_path(
-                        res_path
-                    )
-                ]
+                lock_obj.token for lock_obj in snapshot.locks_for_path(res_path)
             )
         unchecked_tokens.update(lock_obj.token for lock_obj in extra_lock_objs)
+
+        if self.config.dav_lock.request_ifs_strict:
+            if request_ifs and not await self._evaluate_if_conditions(
+                request_ifs, snapshot, strict=True
+            ):
+                return False, True
+            if not self._check_lock_tokens_submitted(request_ifs, unchecked_tokens):
+                return True, False
+            return False, False
 
         precondition_failed, locked = False, False
 
         for request_if in request_ifs:  # AND logic
             locked, precondition_failed, checked_tokens = (
-                await self._check_request_if_with_res_paths(request_if)
+                await self._check_request_if_with_res_paths(request_if, snapshot)
             )
             if precondition_failed is True or locked is True:
                 # any error
@@ -266,94 +301,58 @@ class DAVProvider:
         # all pass
         return False, False
 
+    def _check_lock_tokens_submitted(
+        self,
+        request_ifs: list[DAVRequestIf],
+        required_tokens: Collection[UUID],
+    ) -> bool:
+        submitted_tokens = set(_iter_positive_lock_tokens(request_ifs))
+        return not (set(required_tokens) - submitted_tokens)
+
     async def _check_request_if_with_res_paths(
-        self, request_if: DAVRequestIf
+        self,
+        request_if: DAVRequestIf,
+        snapshot: DAVLockSnapshot | None = None,
     ) -> tuple[bool, bool, set[UUID]]:
         """check lock and etag from request's If header's ONE recode.
         - return: locked, precondition_failed, checked_tokens
         """
+        if snapshot is None:
+            snapshot = self.lock_keeper.snapshot()
         checked_tokens: set[UUID] = set()
         precondition_failed = False
         locked = False
 
         for condition_and_group in request_if.conditions:  # OR logic
-            # checked_tokens = set()
-            #
-            # - https://datatracker.ietf.org/doc/html/rfc4918#section-10.4.6
-            # comment this line is not good, but it's compatible with RFC4918
-            # TODO: maybe we can add a config<request_ifs_strict> to control this behavior
-
             precondition_failed = False
             locked = False
 
             for condition in condition_and_group:  # AND logic
-                match condition.is_not, condition.type:
-                    case True, DAVRequestIfConditionType.NO_LOCK:
-                        if not await self.lock_keeper.has_lock(request_if.res_path):
-                            locked = True
-                            break
-
-                    case False, DAVRequestIfConditionType.NO_LOCK:
-                        # <DAV:no-lock> is invalid format
-                        precondition_failed = True
-                        break
-
-                    case True, DAVRequestIfConditionType.TOKEN:
-                        # check NOT lock token
-                        try:
-                            lock_token = UUID(condition.data)
-                        except ValueError:
-                            # invalid lock token: not UUID
-                            precondition_failed = True
-                            break
-
-                        for lock_obj in await self.lock_keeper.get_lock_objs_from_path(
-                            request_if.res_path
-                        ):
-                            if lock_obj.token == lock_token:
-                                # resource is locked by this token
-                                locked = True
-                                break
-
-                    case False, DAVRequestIfConditionType.TOKEN:
-                        # check lock token
-                        try:
-                            lock_token = UUID(condition.data)
-                        except ValueError:
-                            # invalid lock token: not UUID
-                            precondition_failed = True
-                            break
-
-                        if await self.lock_keeper.is_valid_lock_token(
-                            lock_token, request_if.res_path
-                        ):
+                if await self._evaluate_if_condition(
+                    condition, request_if.res_path, snapshot, strict=False
+                ):
+                    if (
+                        condition.is_not is False
+                        and condition.type == DAVRequestIfConditionType.TOKEN
+                    ):
+                        lock_token = _parse_lock_token(condition.data)
+                        if lock_token is not None:
                             checked_tokens.add(lock_token)
-                        else:
-                            # invalid lock token: cannot match or expired
-                            locked = True
-                            break
+                    continue
 
-                    case True, DAVRequestIfConditionType.ETAG:
-                        # check NOT etag
-                        if (
-                            await self._get_res_etag_from_res_path(request_if.res_path)
-                            == condition.data
-                        ):
-                            precondition_failed = True
-                            break
-
-                    case False, DAVRequestIfConditionType.ETAG:
-                        # check etag
-                        if (
-                            await self._get_res_etag_from_res_path(request_if.res_path)
-                            != condition.data
-                        ):
-                            precondition_failed = True
-                            break
-
-                    case _:  # pragma: no cover
-                        logger.critical(condition)
-                        raise DAVCodingError()
+                if condition.type == DAVRequestIfConditionType.NO_LOCK:
+                    if condition.is_not:
+                        locked = True
+                    else:
+                        precondition_failed = True
+                elif condition.type == DAVRequestIfConditionType.TOKEN:
+                    if _parse_lock_token(condition.data) is None:
+                        precondition_failed = True
+                    else:
+                        locked = True
+                else:
+                    precondition_failed = True
+                break
 
             if locked is False and precondition_failed is False:
                 # because OR logic, if one group passed, then passed
@@ -443,6 +442,91 @@ class DAVProvider:
        action.
     """
 
+    async def _evaluate_if_condition(
+        self,
+        condition: DAVRequestIfCondition,
+        res_path: DAVPath,
+        snapshot: DAVLockSnapshot,
+        *,
+        strict: bool,
+    ) -> bool:
+        match condition.type:
+            case DAVRequestIfConditionType.NO_LOCK:
+                if strict:
+                    # RFC 4918 10.4.8: DAV:no-lock never matches; Not DAV:no-lock is always true
+                    return condition.is_not
+                return condition.is_not and snapshot.has_lock(res_path)
+
+            case DAVRequestIfConditionType.TOKEN:
+                lock_token = _parse_lock_token(condition.data)
+                if lock_token is None:
+                    return False
+                matched = snapshot.is_valid_lock_token(lock_token, res_path)
+                return not matched if condition.is_not else matched
+
+            case DAVRequestIfConditionType.ETAG:
+                etag = await self._get_res_etag_from_res_path(res_path)
+                matched = etag == condition.data
+                return not matched if condition.is_not else matched
+
+            case _:  # pragma: no cover
+                logger.critical(condition)
+                raise DAVCodingError()
+
+    async def _evaluate_if_group(
+        self,
+        conditions: list[DAVRequestIfCondition],
+        res_path: DAVPath,
+        snapshot: DAVLockSnapshot,
+        *,
+        strict: bool,
+    ) -> bool:
+        for condition in conditions:
+            if not await self._evaluate_if_condition(
+                condition, res_path, snapshot, strict=strict
+            ):
+                return False
+        return True
+
+    async def _evaluate_if_conditions(
+        self,
+        request_ifs: list[DAVRequestIf],
+        snapshot: DAVLockSnapshot,
+        *,
+        strict: bool,
+    ) -> bool:
+        if not request_ifs:
+            return True
+
+        if strict:
+            # RFC 4918 10.4.3: any List production may satisfy the header.
+            for request_if in request_ifs:
+                for condition_and_group in request_if.conditions:
+                    if await self._evaluate_if_group(
+                        condition_and_group,
+                        request_if.res_path,
+                        snapshot,
+                        strict=True,
+                    ):
+                        return True
+            return False
+
+        # Legacy compatibility path: request_if entries are combined with AND.
+        for request_if in request_ifs:
+            passed = False
+            for condition_and_group in request_if.conditions:
+                if await self._evaluate_if_group(
+                    condition_and_group,
+                    request_if.res_path,
+                    snapshot,
+                    strict=False,
+                ):
+                    passed = True
+                    break
+            if not passed:
+                return False
+        return True
+
     async def do_propfind(self, request: DAVRequest) -> dict[DAVPath, DAVProperty]:
         # len(dav_properties) == 0 --> 404 Not Found
         return await self._do_propfind(request)
@@ -453,16 +537,13 @@ class DAVProvider:
     async def create_propfind_response(
         self, request: DAVRequest, dav_properties: dict[DAVPath, DAVProperty]
     ) -> bytes:
+        snapshot = self.lock_keeper.snapshot()
         entries: list[PropfindEntry] = []
         for dav_property in dav_properties.values():
-            lock_objs = await self.lock_keeper.get_lock_objs_from_path(
-                dav_property.href_path
-            )
-            # TODO multi-token: only the first lock is reported
             entries.append(
                 PropfindEntry(
                     dav_property=dav_property,
-                    lock_obj=lock_objs[0] if len(lock_objs) > 0 else None,
+                    lock_objs=snapshot.locks_for_path(dav_property.href_path),
                 )
             )
 
@@ -799,12 +880,12 @@ class DAVProvider:
         if self.read_only:
             return DAVResponse(403, content=_MESSAGE_PROVIDER_READ_ONLY)
 
+        snapshot = self.lock_keeper.snapshot()
         locked, precondition_failed = await self._check_request_ifs_with_res_paths(
             request_ifs=request.lock_ifs,
             res_paths=[request.src_path],
-            extra_lock_objs=await self.lock_keeper.get_lock_objs_from_path_tree(
-                request.src_path
-            ),
+            extra_lock_objs=snapshot.locks_for_path_tree(request.src_path),
+            snapshot=snapshot,
         )
         if precondition_failed:
             return DAVResponse(412)
@@ -813,7 +894,7 @@ class DAVProvider:
 
         http_status = await self._do_delete(request)
         if http_status in {200, 202, 204}:
-            await self.lock_keeper.release_locks_rooted_under(request.src_path)
+            self.lock_keeper.release_locks_rooted_under(request.src_path)
         return DAVResponse(http_status)
 
     async def _do_delete(self, request: DAVRequest) -> int:
@@ -947,8 +1028,8 @@ class DAVProvider:
             request_ifs=request.lock_ifs, res_paths=[request.dst_path]
         )
         if precondition_failed:
-            # in COPY, 412 mean "overwrite" error.
-            return DAVResponse(423)
+            # Preserve legacy COPY mapping unless strict RFC mode is enabled.
+            return DAVResponse(412 if self.config.dav_lock.request_ifs_strict else 423)
         if locked:
             return DAVResponse(423)
 
@@ -1021,8 +1102,8 @@ class DAVProvider:
             request_ifs=request.lock_ifs, res_paths=[request.src_path, request.dst_path]
         )
         if precondition_failed:
-            # in MOVE, 412 mean "overwrite" error.
-            return DAVResponse(423)
+            # Preserve legacy MOVE mapping unless strict RFC mode is enabled.
+            return DAVResponse(412 if self.config.dav_lock.request_ifs_strict else 423)
         if locked:
             return DAVResponse(423)
 
@@ -1084,90 +1165,132 @@ class DAVProvider:
         contain the new value for the DAV:lockdiscovery property.
     """
 
-    async def do_lock(self, request: DAVRequest) -> DAVResponse:
-        # TODO 409
+    async def _parent_collection_exists(
+        self, request: DAVRequest, parent_dist_path: DAVPath
+    ) -> bool:
+        return True
 
+    async def _lock_target_exists(
+        self, request: DAVRequest, target_dist_path: DAVPath
+    ) -> bool:
+        return False
+
+    def _normalize_new_lock_timeout(self, timeout: int) -> int:
+        max_timeout = self.config.dav_lock.timeout_max
+        if timeout <= 0 or timeout > max_timeout:
+            return max_timeout
+        return timeout
+
+    def _normalize_refresh_lock_timeout(self, timeout: int) -> int | None:
+        if timeout <= 0:
+            return None
+        return min(timeout, self.config.dav_lock.timeout_max)
+
+    async def do_lock(self, request: DAVRequest) -> DAVResponse:
         if self.read_only:
             return DAVResponse(403, content=_MESSAGE_PROVIDER_READ_ONLY)
 
-        # check header If
-        # TODO: support complex header If ???
-        lock_token: UUID | None = None
-        for request_if in request.lock_ifs:
-            for condition_and_group in request_if.conditions:
-                for condition in condition_and_group:
-                    match condition.is_not, condition.type:
-                        case False, DAVRequestIfConditionType.TOKEN:
-                            try:
-                                lock_token = UUID(condition.data)
-                            except ValueError:
-                                return DAVResponse(412, content=b"invalid lock token")
-                        case _:
-                            raise NotImplementedError  # pragma: no cover
+        request_ifs = request.lock_ifs
+        strict = self.config.dav_lock.request_ifs_strict
+        refresh_token: UUID | None = None
 
-        if lock_token is None:
-            # request a new lock
-            if request.body_lock is None:
-                return DAVResponse(412, content=b"miss lock info in request body")
-
-            if request.depth not in {DAVDepth.ZERO, DAVDepth.INFINITY}:
-                return DAVResponse(
-                    412, content=f"depth:{request.depth} not supported".encode()
-                )
-
-            lock_objs_of_path = await self.lock_keeper.get_lock_objs_from_path(
-                request.src_path
-            )
-            if len(lock_objs_of_path) > 0:
-                # res path has other locks
-                http_status = 200
-
-                lock_obj = await self.lock_keeper.new(
-                    owner=request.body_lock.owner,
-                    path=request.src_path,
-                    depth=request.depth,
-                    scope=request.body_lock.scope,
-                    timeout=request.timeout,
-                    lock_objs_of_path=lock_objs_of_path,
-                )
-            else:
-                # res path has no lock, so new res_path's first lock
-                # FIX: 38. unmapped_lock......... WARNING: LOCK on unmapped url returned 200 not 201 (RFC4918:S7.3)
-                http_status = 201
-
-                lock_obj = await self.lock_keeper.new(
-                    owner=request.body_lock.owner,
-                    path=request.src_path,
-                    depth=request.depth,
-                    scope=request.body_lock.scope,
-                    timeout=request.timeout,
-                )
-
+        if not strict and self._is_simple_lock_if(request_ifs):
+            request_if = request_ifs[0]
+            condition = request_if.conditions[0][0]
+            token = _parse_lock_token(condition.data)
+            if token is None:
+                return DAVResponse(412, content=b"invalid lock token")
+            lock_obj = self.lock_keeper.get(token)
             if lock_obj is None:
-                return DAVResponse(423)
+                return DAVResponse(412, content=b"lock token not found")
+            if lock_obj.is_locking_path(request.src_path) is False:
+                # litmus:
+                #   indirect refresh LOCK on /provider/memory/litmus/lockcoll/ via /provider/memory/litmus/lockcoll/lockme.txt
+                # so: cannot simply check: lock_obj.path == request.src_path
+                return DAVResponse(423, content=b"lock token not match request URL")
+            refresh_token = token
+        elif request_ifs:
+            snapshot = self.lock_keeper.snapshot()
+            positive_tokens = list(_iter_positive_lock_tokens(request_ifs))
 
+            if len(positive_tokens) > 1:
+                return DAVResponse(412, content=b"multiple lock tokens")
+
+            if not await self._evaluate_if_conditions(
+                request_ifs, snapshot, strict=strict
+            ):
+                return DAVResponse(412)
+
+            if len(positive_tokens) == 1:
+                candidate = snapshot.get(positive_tokens[0])
+                if candidate is not None and candidate.is_locking_path(
+                    request.src_path
+                ):
+                    refresh_token = positive_tokens[0]
+
+            if refresh_token is None:
+                locked, precondition_failed = (
+                    await self._check_request_ifs_with_res_paths(
+                        request_ifs=request_ifs,
+                        res_paths=[request.src_path],
+                        snapshot=snapshot,
+                    )
+                )
+                if (
+                    precondition_failed
+                ):  # pragma: no cover - condition eval already passed
+                    return DAVResponse(412)
+                if locked:
+                    return DAVResponse(423)
+
+        if refresh_token is not None:
+            lock_obj = self.lock_keeper.refresh(
+                refresh_token,
+                self._normalize_refresh_lock_timeout(request.timeout),
+            )
+            if lock_obj is None:
+                return DAVResponse(412, content=b"lock token not found")
             return DAVResponse(
-                status=http_status,
-                headers={
-                    b"Lock-Token": f"opaquelocktoken:{lock_obj.token}".encode(),
-                },
+                status=200,
+                headers={b"Lock-Token": f"opaquelocktoken:{lock_obj.token}".encode()},
                 content=self._create_lock_response(lock_obj),
                 response_type=DAVResponseContentType.XML,
             )
 
-        # refresh
-        lock_obj = await self.lock_keeper.get(lock_token)
-        if lock_obj is None:
-            return DAVResponse(412, content=b"lock token not found")
-        if lock_obj.is_locking_path(request.src_path) is False:
-            # litmus:
-            #   indirect refresh LOCK on /provider/memory/litmus/lockcoll/ via /provider/memory/litmus/lockcoll/lockme.txt
-            # so: cannot simply check: lock_obj.path == request.src_path
-            return DAVResponse(423, content=b"lock token not match request URL")
+        # request a new lock
+        if request.body_lock is None:
+            return DAVResponse(412, content=b"miss lock info in request body")
 
-        lock_obj = await self.lock_keeper.refresh(lock_obj, request.timeout)
+        if request.depth not in {DAVDepth.ZERO, DAVDepth.INFINITY}:
+            return DAVResponse(
+                412, content=f"depth:{request.depth} not supported".encode()
+            )
+
+        if request.src_path.parts_count > 0:
+            parent_dist_path = self.get_dist_path(request.src_path.parent)
+            if not await self._parent_collection_exists(request, parent_dist_path):
+                return DAVResponse(409, content=b"parent collection not found")
+
+        target_dist_path = self.get_dist_path(request.src_path)
+        target_exists = await self._lock_target_exists(request, target_dist_path)
+        result = self.lock_keeper.create(
+            owner=request.body_lock.owner,
+            path=request.src_path,
+            depth=request.depth,
+            scope=request.body_lock.scope,
+            timeout=self._normalize_new_lock_timeout(request.timeout),
+        )
+        if result.lock_obj is None:
+            if result.blocked_by is not None:
+                return self._create_lock_conflict_multistatus(
+                    request.src_path, result.blocked_by
+                )
+            return DAVResponse(423)
+
+        http_status = 200 if target_exists or result.path_had_locks else 201
+        lock_obj = result.lock_obj
         return DAVResponse(
-            status=200,
+            status=http_status,
             headers={b"Lock-Token": f"opaquelocktoken:{lock_obj.token}".encode()},
             content=self._create_lock_response(lock_obj),
             response_type=DAVResponseContentType.XML,
@@ -1182,6 +1305,35 @@ class DAVProvider:
             }
         }
         return get_xml_from_dict(data)
+
+    def _is_simple_lock_if(self, request_ifs: list[DAVRequestIf]) -> bool:
+        if len(request_ifs) != 1:
+            return False
+        request_if = request_ifs[0]
+        if len(request_if.conditions) != 1 or len(request_if.conditions[0]) != 1:
+            return False
+        condition = request_if.conditions[0][0]
+        return (
+            condition.is_not is False
+            and condition.type == DAVRequestIfConditionType.TOKEN
+        )
+
+    def _create_lock_conflict_multistatus(
+        self, request_path: DAVPath, blocker_path: DAVPath
+    ) -> DAVResponse:
+        blocker_body = (
+            f"<D:response><D:href>{quote_href(blocker_path.raw)}</D:href>"
+            "<D:status>HTTP/1.1 423 Locked</D:status></D:response>"
+        )
+        request_body = (
+            f"<D:response><D:href>{quote_href(request_path.raw)}</D:href>"
+            "<D:status>HTTP/1.1 424 Failed Dependency</D:status></D:response>"
+        )
+        return DAVResponse(
+            207,
+            content=render_multistatus_document({}, blocker_body + request_body),
+            response_type=DAVResponseContentType.XML,
+        )
 
     """
     https://datatracker.ietf.org/doc/html/rfc4918#section-9.11.1
@@ -1206,8 +1358,6 @@ class DAVProvider:
     """
 
     async def do_unlock(self, request: DAVRequest) -> DAVResponse:
-        # TODO:409
-
         if self.read_only:
             return DAVResponse(403, content=_MESSAGE_PROVIDER_READ_ONLY)
 
@@ -1216,17 +1366,35 @@ class DAVProvider:
                 400, content=b"can not found lock token in request header"
             )
 
-        lock_obj = await self.lock_keeper.get(request.lock_token)
-        if lock_obj is None:
-            return DAVResponse(403, content=b"can not found lock token")
+        snapshot = self.lock_keeper.snapshot()
+        lock_obj = snapshot.get(request.lock_token)
+        if lock_obj is None or not lock_obj.is_locking_path(request.src_path):
+            return self._create_lock_token_matches_request_uri_response()
 
-        if lock_obj.path != request.src_path:
-            return DAVResponse(403, content=b"lock token not match request URL")
+        if request.lock_ifs and not await self._evaluate_if_conditions(
+            request.lock_ifs,
+            snapshot,
+            strict=self.config.dav_lock.request_ifs_strict,
+        ):
+            return DAVResponse(412)
 
-        if await self.lock_keeper.release(request.lock_token):
+        if self.lock_keeper.release(request.lock_token):
             return DAVResponse(204)
 
-        return DAVResponse(400, content=b"can not release lock token")
+        return self._create_lock_token_matches_request_uri_response()
+
+    @staticmethod
+    def _create_lock_token_matches_request_uri_response() -> DAVResponse:
+        return DAVResponse(
+            409,
+            content=(
+                b'<?xml version="1.0" encoding="utf-8"?>'
+                b'<D:error xmlns:D="DAV:">'
+                b"<D:lock-token-matches-request-uri/>"
+                b"</D:error>"
+            ),
+            response_type=DAVResponseContentType.XML,
+        )
 
     async def get_options(self, _: DAVRequest) -> DAVResponse:
         # LOCK (class 2) is a write operation: a read-only provider must not

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
-from asgi_webdav.config import Config
+from asgi_webdav.config import Config, DAVLockConfig
 from asgi_webdav.constants import (
     DAVCreationDatePrecision,
     DAVDepth,
@@ -53,6 +53,7 @@ def mock_config() -> MagicMock:
     mock = MagicMock()
     mock.guess_type_extension.enable = False
     mock.compatibility.creationdate_precision = DAVCreationDatePrecision.MICROSECOND
+    mock.dav_lock = DAVLockConfig()
     return mock
 
 
@@ -108,6 +109,56 @@ async def test_do_filestatus_success(
 
 
 @pytest.mark.asyncio
+async def test_lock_parent_and_target_hooks(
+    mock_provider: WebHDFSProvider, fake_request: DAVRequest
+) -> None:
+    mock_response = AsyncMock()
+    mock_response.status_code = 200
+    mock_response.raise_for_status = MagicMock()
+    mock_response.json = MagicMock(return_value={"FileStatus": {"type": "DIRECTORY"}})
+    mock_provider.client.get.return_value = mock_response  # type: ignore[attr-defined]
+
+    assert (
+        await mock_provider._parent_collection_exists(fake_request, DAVPath("/dir"))
+        is True
+    )
+    assert (
+        await mock_provider._lock_target_exists(fake_request, DAVPath("/dir")) is True
+    )
+
+    mock_response.json = MagicMock(return_value={"FileStatus": {"type": "FILE"}})
+    assert (
+        await mock_provider._parent_collection_exists(fake_request, DAVPath("/file"))
+        is False
+    )
+
+    mock_response.raise_for_status = MagicMock(
+        side_effect=httpx.HTTPStatusError(
+            "404",
+            request=httpx.Request("GET", "http://example.com"),
+            response=httpx.Response(404),
+        )
+    )
+    assert (
+        await mock_provider._parent_collection_exists(fake_request, DAVPath("/missing"))
+        is False
+    )
+    assert (
+        await mock_provider._lock_target_exists(fake_request, DAVPath("/missing"))
+        is False
+    )
+
+    mock_response.raise_for_status = MagicMock(
+        side_effect=httpx.HTTPStatusError(
+            "500",
+            request=httpx.Request("GET", "http://example.com"),
+            response=httpx.Response(500),
+        )
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        await mock_provider._parent_collection_exists(fake_request, DAVPath("/error"))
+
+
 async def test_do_filestatus_missing_filestatus(
     mock_provider: WebHDFSProvider, fake_request: DAVRequest
 ) -> None:

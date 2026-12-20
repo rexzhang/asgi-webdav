@@ -6,6 +6,7 @@ from dataclass_wizard.errors import ParseError
 from asgi_webdav.config import (
     Compatibility,
     Config,
+    DAVLockConfig,
     EnvConfig,
     Provider,
     generate_config_from_dict,
@@ -21,6 +22,7 @@ from asgi_webdav.constants import (
     DEFAULT_USERNAME_ANONYMOUS,
     AppEntryParameters,
     DAVCreationDatePrecision,
+    DAVLockTimeoutMaxValue,
     LoggingLevel,
 )
 
@@ -66,6 +68,8 @@ def test_defalut_config() -> None:
         config.compatibility.creationdate_precision
         == DAVCreationDatePrecision.MICROSECOND
     )
+    assert config.dav_lock.timeout_max == DAVLockTimeoutMaxValue
+    assert config.dav_lock.request_ifs_strict is False
 
 
 def test_generate_config_from_dict() -> None:
@@ -134,6 +138,19 @@ def test_generate_config_from_dict_compatibility_invalid() -> None:
         )
 
 
+def test_generate_config_from_dict_dav_lock() -> None:
+    config = generate_config_from_dict(
+        {"dav_lock": {"timeout_max": 30, "request_ifs_strict": True}}
+    )
+    assert config.dav_lock == DAVLockConfig(timeout_max=30, request_ifs_strict=True)
+
+
+@pytest.mark.parametrize("timeout_max", [0, -1, DAVLockTimeoutMaxValue + 1, True])
+def test_generate_config_from_dict_dav_lock_invalid(timeout_max: object) -> None:
+    with pytest.raises((ValueError, ParseError)):
+        generate_config_from_dict({"dav_lock": {"timeout_max": timeout_max}})
+
+
 def test_generate_config_from_file_compatibility(tmp_path: Path) -> None:
     path = tmp_path / "compatibility.toml"
     path.write_text(
@@ -182,6 +199,14 @@ def test_config_positional_compatibility() -> None:
     assert (
         config.compatibility.creationdate_precision is DAVCreationDatePrecision.SECOND
     )
+    assert config.dav_lock.timeout_max == DAVLockTimeoutMaxValue
+
+    config = Config(
+        *positional_defaults,
+        Compatibility(creationdate_precision=DAVCreationDatePrecision.SECOND),
+        DAVLockConfig(timeout_max=10),
+    )
+    assert config.dav_lock.timeout_max == 10
 
 
 def test_generate_config_from_file() -> None:

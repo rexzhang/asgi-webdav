@@ -314,7 +314,7 @@ async def get_response_content(response: DAVResponse) -> bytes:
 async def lock_resource(server: DAVApp, target: str) -> str:
     scope, receive = get_test_scope("LOCK", LOCK_BODY, target, timeout="Second-600")
     _, response = await server.handle(scope, receive, fake_send)
-    assert response.status == 201
+    assert response.status == 200
     return response.headers[b"Lock-Token"].decode("utf-8")
 
 

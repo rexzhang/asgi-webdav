@@ -662,6 +662,26 @@ class FileSystemProvider(DAVProvider):
         stat_result = await aiofiles.os.stat(fs_path)
         return generate_etag(stat_result.st_size, stat_result.st_mtime)
 
+    async def _parent_collection_exists(
+        self, request: DAVRequest, parent_dist_path: DAVPath
+    ) -> bool:
+        fs_path = self._get_fs_path(parent_dist_path, request.username)
+        try:
+            stat_result = await aiofiles.os.stat(fs_path)
+        except FileNotFoundError:
+            return False
+        return S_ISDIR(stat_result.st_mode)
+
+    async def _lock_target_exists(
+        self, request: DAVRequest, target_dist_path: DAVPath
+    ) -> bool:
+        fs_path = self._get_fs_path(target_dist_path, request.username)
+        try:
+            await aiofiles.os.stat(fs_path)
+        except FileNotFoundError:
+            return False
+        return True
+
     async def _get_res_etag_from_res_dist_path(
         self, res_dist_path: DAVPath, username: str | None = None
     ) -> str:

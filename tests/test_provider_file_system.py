@@ -263,6 +263,22 @@ async def test_do_get_missing_resource_404(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_lock_parent_and_target_hooks(tmp_path: Path) -> None:
+    provider = make_fs_provider(tmp_path)
+    (tmp_path / "file").write_bytes(b"x")
+    (tmp_path / "dir").mkdir()
+    request = create_dav_request_object(method="LOCK", path="/file")
+
+    assert await provider._parent_collection_exists(request, DAVPath("/")) is True
+    assert await provider._parent_collection_exists(request, DAVPath("/file")) is False
+    assert (
+        await provider._parent_collection_exists(request, DAVPath("/missing")) is False
+    )
+    assert await provider._lock_target_exists(request, DAVPath("/file")) is True
+    assert await provider._lock_target_exists(request, DAVPath("/dir")) is True
+    assert await provider._lock_target_exists(request, DAVPath("/missing")) is False
+
+
 async def test_do_get_stat_oserror_maps_404(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:

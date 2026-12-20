@@ -11,6 +11,7 @@ from asgi_webdav.constants import (
     DAVRequestIfCondition,
     DAVRequestIfConditionType,
 )
+from asgi_webdav.exceptions import DAVRequestParseError
 from asgi_webdav.request import (
     _parse_header_ifs,
     _parse_header_lock_token,
@@ -550,6 +551,9 @@ def test_parse_header_if_some_thing_wrong(
 def test_parse_header_timeout() -> None:
     assert _parse_header_timeout(b"Second-1000") == 1000
     assert _parse_header_timeout(b"Second-Infinite") == DAVLockTimeoutMaxValue
+    assert _parse_header_timeout(b"Second-0") == 0
+    assert _parse_header_timeout(b"Second-10, Second-20") == 10
+    assert _parse_header_timeout(b"invalid, Second-20") == 20
 
     # empty
     assert _parse_header_timeout(None) == 0
@@ -557,5 +561,42 @@ def test_parse_header_timeout() -> None:
     # invalid
     assert _parse_header_timeout(b"Second-") == 0
     assert _parse_header_timeout(b"Second-invalid") == 0
+    assert _parse_header_timeout(b"Second--1") == 0
+    assert _parse_header_timeout(b"Second-10x") == 0
     assert _parse_header_timeout(b"invalid") == 0
     assert _parse_header_timeout(b"a") == 0
+
+
+@pytest.mark.parametrize(
+    "header_if",
+    [
+        "(",
+        "()",
+        "(<opaquelocktoken:69e0ca49-152d-4a40-8038-b3511568258d>) )",
+        "(Not)",
+        "(Not Not <opaquelocktoken:69e0ca49-152d-4a40-8038-b3511568258d>)",
+        "(<opaquelocktoken:69e0ca49-152d-4a40-8038-b3511568258d>",
+        "([etag)",
+        "(<opaquelocktoken:69e0ca49-152d-4a40-8038-b3511568258d> garbage)",
+        "(<http://example.com/token>)",
+        "<http://example.com/resource1>",
+        "(<opaquelocktoken:69e0ca49-152d-4a40-8038-b3511568258d>) <http://example.com/resource1> ([etag])",
+        "(<opaquelocktoken:69e0ca49-152d-4a40-8038-b3511568258d>) trailing",
+        "(Not )",
+        "(<>)",
+        "(<opaquelocktoken:>)",
+        "(<opaquelocktoken:abc",
+        "(<opaquelocktoken:69e0ca49-152d-4a40-8038-b3511568258d>) (Not )",
+        "(<opaquelocktoken:69e0ca49-152d-4a40-8038-b3511568258d>) ([etag]) trailing",
+        "<http://example.com/resource1",
+        "<> ([etag])",
+        "<http://example.com> ([etag])",
+        "<http://example.com/resource1> <http://example.com/resource2> ([etag])",
+        "<http://example.com/resource1> ([etag]) garbage",
+        "garbage",
+        "",
+    ],
+)
+def test_parse_header_if_invalid(header_if: str) -> None:
+    with pytest.raises(DAVRequestParseError):
+        _parse_header_ifs(header_if.encode(), RES_PATH_1)

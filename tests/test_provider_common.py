@@ -1,6 +1,6 @@
 from collections.abc import Generator
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from asgiref.typing import ASGIReceiveEvent
@@ -28,6 +28,7 @@ from asgi_webdav.lock import DAVLockKeeper
 from asgi_webdav.property import DAVProperty, DAVPropertyBasicData
 from asgi_webdav.provider.common import DAVProvider, get_response_content_range
 from asgi_webdav.request import DAVRequest
+from asgi_webdav.response import DAVResponse
 
 from .kits.asgi import create_dav_request_object
 from .kits.lock import (
@@ -43,6 +44,10 @@ COLLECTION_PATH = DAVPath("/collection")
 MEMBER_PATH = COLLECTION_PATH.add_child("member")
 ANCESTOR_PATH = DAVPath("/ancestor")
 ANCESTOR_CHILD_PATH = ANCESTOR_PATH.add_child("child")
+CONFIGURED_LOCK_TIMEOUT_MAX = 100
+OVER_LIMIT_LOCK_TIMEOUT = 999
+REQUESTED_LOCK_TIMEOUT = 50
+EXISTING_LOCK_TIMEOUT = 80
 
 
 @pytest.fixture
@@ -182,7 +187,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
             "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
             return_value=HEADER_IF_ETAG_1,
         )
-        lock_obj1 = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+        lock_obj1 = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
         assert lock_obj1 is not None
 
         # pass ---
@@ -379,7 +384,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         - 没有 header If,或者为空
         - 当资源有锁,同时请求的If为空,应该返回 423 Locked
         """
-        _ = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+        _ = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
 
         ic(dav_provider.lock_keeper)
         locked, precondition_failed = (
@@ -431,7 +436,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         assert precondition_failed is False
 
         # 现在有锁了, 应该通过检查
-        lock_obj1 = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+        lock_obj1 = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
         assert lock_obj1 is not None
         locked, precondition_failed = (
             await dav_provider._check_request_ifs_with_res_paths(
@@ -500,7 +505,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
             "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
             return_value=HEADER_IF_ETAG_1,
         )
-        lock_obj1 = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+        lock_obj1 = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
         assert lock_obj1 is not None
 
         # pass
@@ -566,7 +571,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
             "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
             return_value=HEADER_IF_ETAG_1,
         )
-        lock_obj1 = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+        lock_obj1 = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
         assert lock_obj1 is not None
 
         # 412
@@ -630,7 +635,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
     ) -> None:
         # - https://datatracker.ietf.org/doc/html/rfc4918#section-10.4.6
         # 10.4.6.  Example - No-tag Production
-        lock_obj1 = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+        lock_obj1 = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
         assert lock_obj1 is not None
         request_ifs = [
             DAVRequestIf(
@@ -707,9 +712,9 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
     ) -> None:
         # - https://datatracker.ietf.org/doc/html/rfc4918#section-10.4.7
         # 10.4.7.  Example - Using "Not" with No-tag Production
-        lock_obj1 = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+        lock_obj1 = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
         assert lock_obj1 is not None
-        lock_obj2 = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_2)
+        lock_obj2 = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_2)
         assert lock_obj2 is not None
 
         # failed
@@ -798,7 +803,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
         assert precondition_failed is False
 
         # pass
-        lock_obj1 = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+        lock_obj1 = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
         assert lock_obj1 is not None
         request_ifs = [
             DAVRequestIf(
@@ -832,7 +837,7 @@ class TestDAVProvider_check_request_ifs_with_res_paths:
     ) -> None:
         # - https://datatracker.ietf.org/doc/html/rfc4918#section-10.4.9
         # 10.4.9.  Example - Tagged List If Header in COPY
-        lock_obj1 = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+        lock_obj1 = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
         assert lock_obj1 is not None
 
         request_ifs = [
@@ -936,7 +941,7 @@ async def test_create_propfind_response(dav_provider: DAVProvider) -> None:
     free_file = DEFAULT_PREFIX.add_child("free-file")
     locked_dir = DEFAULT_PREFIX.add_child("locked-dir")
 
-    lock_obj = await dav_provider.lock_keeper.new(RES_OWNER_1, locked_file)
+    lock_obj = dav_provider.lock_keeper.new(RES_OWNER_1, locked_file)
     assert lock_obj is not None
 
     request = create_dav_request_object(method="PROPFIND", path=locked_file.raw)
@@ -1057,7 +1062,7 @@ async def test_do_proppatch_locked(dav_provider: DAVProvider) -> None:
     request.body_is_parsed_success = True
     request.lock_ifs = []
 
-    await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+    dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
 
     response = await dav_provider.do_proppatch(request)
 
@@ -1083,7 +1088,7 @@ async def test_do_proppatch_precondition_412(
         "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
         return_value=HEADER_IF_ETAG_1,
     )
-    await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+    dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
 
     request = create_dav_request_object(method="PROPPATCH", path=RES_PATH_1.raw)
     request.body_is_parsed_success = True
@@ -1161,7 +1166,7 @@ async def test_do_put_gates(dav_provider: DAVProvider, mocker: MockerFixture) ->
     # locked resource, request carries no If header -> 423
     request = create_dav_request_object(method="PUT", path=RES_PATH_1.raw)
     request.lock_ifs = []
-    await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+    dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
     response = await dav_provider.do_put(request)
     assert response.status == 423
 
@@ -1201,7 +1206,7 @@ async def _new_provider_lock(
     depth: DAVDepth = DAVDepth.INFINITY,
     scope: DAVLockScope = DAVLockScope.EXCLUSIVE,
 ) -> DAVLockObj:
-    lock_obj = await dav_provider.lock_keeper.new(
+    lock_obj = dav_provider.lock_keeper.new(
         RES_OWNER_1,
         path,
         depth=depth,
@@ -1225,7 +1230,7 @@ def _mock_provider_do_delete(
 @pytest.mark.asyncio
 async def test_do_delete_locked(dav_provider: DAVProvider) -> None:
     request = _create_delete_request(RES_PATH_1)
-    await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+    dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
 
     response = await dav_provider.do_delete(request)
 
@@ -1251,7 +1256,7 @@ async def test_do_delete_requires_lock_token(dav_provider: DAVProvider) -> None:
     assert response.status == 423
 
     mock_do_delete.assert_not_awaited()
-    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+    assert dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
 
 
 @pytest.mark.asyncio
@@ -1270,8 +1275,8 @@ async def test_do_delete_success_releases_locks(
 
     assert response.status == http_status
     mock_do_delete.assert_awaited_once()
-    assert await dav_provider.lock_keeper.get(lock_obj.token) is None
-    assert await dav_provider.lock_keeper.has_lock(RES_PATH_1) is False
+    assert dav_provider.lock_keeper.get(lock_obj.token) is None
+    assert dav_provider.lock_keeper.snapshot().has_lock(RES_PATH_1) is False
 
 
 @pytest.mark.asyncio
@@ -1290,7 +1295,7 @@ async def test_do_delete_other_status_keeps_locks(
 
     assert response.status == http_status
     mock_do_delete.assert_awaited_once()
-    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+    assert dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
 
 
 @pytest.mark.asyncio
@@ -1308,7 +1313,7 @@ async def test_do_delete_exception_keeps_locks(dav_provider: DAVProvider) -> Non
     with pytest.raises(RuntimeError, match="delete failed"):
         await dav_provider.do_delete(request)
 
-    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+    assert dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
 
 
 @pytest.mark.asyncio
@@ -1342,7 +1347,7 @@ async def test_do_delete_precondition_failed_412(
 
     assert response.status == 412
     mock_do_delete.assert_not_awaited()
-    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+    assert dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
 
 
 @pytest.mark.asyncio
@@ -1360,8 +1365,8 @@ async def test_do_delete_shared_locks_require_all_tokens(
     )
     response = await dav_provider.do_delete(request)
     assert response.status == 423
-    assert await dav_provider.lock_keeper.get(lock_obj1.token) is lock_obj1
-    assert await dav_provider.lock_keeper.get(lock_obj2.token) is lock_obj2
+    assert dav_provider.lock_keeper.get(lock_obj1.token) is lock_obj1
+    assert dav_provider.lock_keeper.get(lock_obj2.token) is lock_obj2
 
     # both shared lock tokens -> 204, both released
     request = _create_delete_request(
@@ -1374,8 +1379,8 @@ async def test_do_delete_shared_locks_require_all_tokens(
     response = await dav_provider.do_delete(request)
     assert response.status == 204
     mock_do_delete.assert_awaited_once()
-    assert await dav_provider.lock_keeper.get(lock_obj1.token) is None
-    assert await dav_provider.lock_keeper.get(lock_obj2.token) is None
+    assert dav_provider.lock_keeper.get(lock_obj1.token) is None
+    assert dav_provider.lock_keeper.get(lock_obj2.token) is None
 
 
 @pytest.mark.asyncio
@@ -1399,7 +1404,7 @@ async def test_do_delete_collection_member_lock(
     assert response.status == 423
 
     mock_do_delete.assert_not_awaited()
-    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+    assert dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
 
     # tagged If pointing to the locked member -> 204, member lock released
     response = await dav_provider.do_delete(
@@ -1411,7 +1416,7 @@ async def test_do_delete_collection_member_lock(
 
     assert response.status == 204
     mock_do_delete.assert_awaited_once()
-    assert await dav_provider.lock_keeper.get(lock_obj.token) is None
+    assert dav_provider.lock_keeper.get(lock_obj.token) is None
 
 
 @pytest.mark.asyncio
@@ -1419,14 +1424,14 @@ async def test_do_delete_collection_expired_member_lock(
     dav_provider: DAVProvider, mocker: MockerFixture
 ) -> None:
     lock_obj = await _new_provider_lock(dav_provider, MEMBER_PATH)
-    mocker.patch.object(lock_obj, "is_expired", return_value=True)
+    mocker.patch("asgi_webdav.constants.DAVLockObj.is_expired", return_value=True)
     mock_do_delete = _mock_provider_do_delete(dav_provider)
 
     response = await dav_provider.do_delete(_create_delete_request(COLLECTION_PATH))
 
     assert response.status == 204
     mock_do_delete.assert_awaited_once()
-    assert lock_obj.token not in dav_provider.lock_keeper._token2lock_obj
+    assert dav_provider.lock_keeper.snapshot().contains_token(lock_obj.token) is False
 
 
 @pytest.mark.asyncio
@@ -1446,7 +1451,7 @@ async def test_do_delete_retains_ancestor_infinity_lock(
 
     assert response.status == 204
     mock_do_delete.assert_awaited_once()
-    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+    assert dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
 
 
 @pytest.mark.asyncio
@@ -1462,7 +1467,7 @@ async def test_do_delete_ignores_ancestor_zero_lock(
 
     assert response.status == 204
     mock_do_delete.assert_awaited_once()
-    assert await dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
+    assert dav_provider.lock_keeper.get(lock_obj.token) is lock_obj
 
 
 # ---- RFC 4918 9.8 COPY ----
@@ -1485,7 +1490,7 @@ async def test_do_copy_gates(dav_provider: DAVProvider) -> None:
     # destination locked, request carries no If header -> 423
     request.dst_path = dst
     request.lock_ifs = []
-    await dav_provider.lock_keeper.new(RES_OWNER_1, dst)
+    dav_provider.lock_keeper.new(RES_OWNER_1, dst)
     response = await dav_provider.do_copy(request)
     assert response.status == 423
 
@@ -1498,7 +1503,7 @@ async def test_do_copy_precondition_423(
         "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
         return_value=HEADER_IF_ETAG_1,
     )
-    await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+    dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
 
     request = create_dav_request_object(method="COPY", path=RES_PATH_1.raw)
     request.dst_path = DEFAULT_PREFIX.add_child("copy-dst")
@@ -1538,7 +1543,7 @@ async def test_do_move_gates(dav_provider: DAVProvider, mocker: MockerFixture) -
     # source locked, request carries no If header -> 423
     request.dst_path = DEFAULT_PREFIX.add_child("move-dst")
     request.lock_ifs = []
-    await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+    dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
     response = await dav_provider.do_move(request)
     assert response.status == 423
 
@@ -1675,7 +1680,7 @@ async def test_do_lock_bad_token_412(dav_provider: DAVProvider) -> None:
 
 @pytest.mark.asyncio
 async def test_do_lock_refresh_200(dav_provider: DAVProvider) -> None:
-    lock_obj = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+    lock_obj = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
     assert lock_obj is not None
 
     refresh_request = create_dav_request_object(
@@ -1735,7 +1740,7 @@ async def test_do_lock_refresh_token_not_found_412(
 
 @pytest.mark.asyncio
 async def test_do_lock_refresh_path_mismatch_423(dav_provider: DAVProvider) -> None:
-    lock_obj = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+    lock_obj = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
     assert lock_obj is not None
 
     refresh_request = create_dav_request_object(
@@ -1779,10 +1784,13 @@ async def test_do_unlock_gates(dav_provider: DAVProvider) -> None:
         },
     )
     response = await dav_provider.do_unlock(request)
-    assert response.status == 403
+    assert response.status == 409
+    content = response.content
+    assert isinstance(content, bytes)
+    assert b"lock-token-matches-request-uri" in content
 
-    # token path mismatch -> 403
-    lock_obj = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+    # token path mismatch -> 409
+    lock_obj = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
     assert lock_obj is not None
     request = create_dav_request_object(
         method="UNLOCK",
@@ -1790,7 +1798,7 @@ async def test_do_unlock_gates(dav_provider: DAVProvider) -> None:
         headers={"lock-token": f"<opaquelocktoken:{lock_obj.token}>"},
     )
     response = await dav_provider.do_unlock(request)
-    assert response.status == 403
+    assert response.status == 409
 
     # release -> 204
     request = create_dav_request_object(
@@ -1803,15 +1811,13 @@ async def test_do_unlock_gates(dav_provider: DAVProvider) -> None:
 
 
 @pytest.mark.asyncio
-async def test_do_unlock_release_failure_400(
+async def test_do_unlock_release_failure_409(
     dav_provider: DAVProvider, mocker: MockerFixture
 ) -> None:
-    lock_obj = await dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
+    lock_obj = dav_provider.lock_keeper.new(RES_OWNER_1, RES_PATH_1)
     assert lock_obj is not None
 
-    mocker.patch.object(
-        dav_provider.lock_keeper, "release", AsyncMock(return_value=False)
-    )
+    mocker.patch.object(dav_provider.lock_keeper, "release", return_value=False)
     request = create_dav_request_object(
         method="UNLOCK",
         path=RES_PATH_1.raw,
@@ -1820,4 +1826,610 @@ async def test_do_unlock_release_failure_400(
 
     response = await dav_provider.do_unlock(request)
 
-    assert response.status == 400
+    assert response.status == 409
+
+
+def _make_lock_request(
+    path: DAVPath,
+    *,
+    headers: dict[str, str] | None = None,
+    with_body: bool = True,
+) -> DAVRequest:
+    request = create_dav_request_object(method="LOCK", path=path.raw, headers=headers)
+    request.lock_ifs = (
+        [] if headers is None or "if" not in headers else request.lock_ifs
+    )
+    if with_body:
+        request.body_lock = DAVRequestBodyLock(
+            scope=DAVLockScope.EXCLUSIVE, owner=RES_OWNER_1
+        )
+    else:
+        request.body_lock = None
+    return request
+
+
+def _lock_token_from_response(response: DAVResponse) -> UUID:
+    return UUID(response.headers[b"Lock-Token"].decode().split(":", 1)[1])
+
+
+@pytest.mark.asyncio
+async def test_do_lock_timeout_normalization(
+    dav_provider: DAVProvider,
+) -> None:
+    dav_provider.config.dav_lock.timeout_max = CONFIGURED_LOCK_TIMEOUT_MAX
+
+    for headers, expected_timeout in [
+        (None, CONFIGURED_LOCK_TIMEOUT_MAX),
+        ({"timeout": "Second-invalid"}, CONFIGURED_LOCK_TIMEOUT_MAX),
+        ({"timeout": "Second-0"}, CONFIGURED_LOCK_TIMEOUT_MAX),
+        ({"timeout": "Second-Infinite"}, CONFIGURED_LOCK_TIMEOUT_MAX),
+        (
+            {"timeout": f"Second-{OVER_LIMIT_LOCK_TIMEOUT}"},
+            CONFIGURED_LOCK_TIMEOUT_MAX,
+        ),
+        ({"timeout": f"Second-{REQUESTED_LOCK_TIMEOUT}"}, REQUESTED_LOCK_TIMEOUT),
+    ]:
+        request = _make_lock_request(
+            DAVPath(f"/new-{expected_timeout}"), headers=headers
+        )
+        response = await dav_provider.do_lock(request)
+        assert response.status == 201
+        token = _lock_token_from_response(response)
+        lock_obj = dav_provider.lock_keeper.get(token)
+        assert lock_obj is not None
+        assert lock_obj.timeout == expected_timeout
+        dav_provider.lock_keeper.release(token)
+
+    lock_obj = dav_provider.lock_keeper.create(
+        owner=RES_OWNER_1,
+        path=RES_PATH_1,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.EXCLUSIVE,
+        timeout=EXISTING_LOCK_TIMEOUT,
+    ).lock_obj
+    assert lock_obj is not None
+    refresh_headers = {
+        "if": f"(<opaquelocktoken:{lock_obj.token}>)",
+    }
+    request = _make_lock_request(RES_PATH_1, headers=refresh_headers, with_body=False)
+    response = await dav_provider.do_lock(request)
+    assert response.status == 200
+    refreshed = dav_provider.lock_keeper.get(lock_obj.token)
+    assert refreshed is not None
+    assert refreshed.timeout == EXISTING_LOCK_TIMEOUT
+
+    request = _make_lock_request(
+        RES_PATH_1,
+        headers={
+            "if": f"(<opaquelocktoken:{lock_obj.token}>)",
+            "timeout": f"Second-{OVER_LIMIT_LOCK_TIMEOUT}",
+        },
+        with_body=False,
+    )
+    response = await dav_provider.do_lock(request)
+    assert response.status == 200
+    refreshed = dav_provider.lock_keeper.get(lock_obj.token)
+    assert refreshed is not None
+    assert refreshed.timeout == CONFIGURED_LOCK_TIMEOUT_MAX
+
+
+@pytest.mark.asyncio
+async def test_do_lock_parent_missing_409(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(
+        dav_provider, "_parent_collection_exists", AsyncMock(return_value=False)
+    )
+    request = _make_lock_request(DAVPath("/missing/child"))
+    response = await dav_provider.do_lock(request)
+    assert response.status == 409
+
+
+@pytest.mark.asyncio
+async def test_do_lock_target_exists_200(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    mocker.patch.object(
+        dav_provider, "_lock_target_exists", AsyncMock(return_value=True)
+    )
+    request = _make_lock_request(DAVPath("/existing"))
+    response = await dav_provider.do_lock(request)
+    assert response.status == 200
+
+
+@pytest.mark.asyncio
+async def test_do_lock_depth_infinity_descendant_conflict_207(
+    dav_provider: DAVProvider,
+) -> None:
+    await _new_provider_lock(dav_provider, MEMBER_PATH)
+    request = _make_lock_request(
+        COLLECTION_PATH,
+        headers={"depth": "infinity"},
+    )
+    response = await dav_provider.do_lock(request)
+
+    assert response.status == 207
+    content = response.content
+    assert isinstance(content, bytes)
+    assert b"D:multistatus" in content
+    assert b"/collection/member" in content
+    assert b"423 Locked" in content
+    assert b"/collection" in content
+    assert b"424 Failed Dependency" in content
+
+
+@pytest.mark.asyncio
+async def test_do_lock_shared_depth_infinity_reports_exclusive_blocker_207(
+    dav_provider: DAVProvider,
+) -> None:
+    await _new_provider_lock(
+        dav_provider,
+        MEMBER_PATH,
+        scope=DAVLockScope.SHARED,
+    )
+    exclusive_path = COLLECTION_PATH.add_child("exclusive")
+    await _new_provider_lock(
+        dav_provider,
+        exclusive_path,
+        scope=DAVLockScope.EXCLUSIVE,
+    )
+    request = _make_lock_request(
+        COLLECTION_PATH,
+        headers={"depth": "infinity"},
+    )
+    request.body_lock = DAVRequestBodyLock(scope=DAVLockScope.SHARED, owner=RES_OWNER_1)
+    response = await dav_provider.do_lock(request)
+
+    assert response.status == 207
+    content = response.content
+    assert isinstance(content, bytes)
+    assert exclusive_path.raw.encode() in content
+    assert MEMBER_PATH.raw.encode() not in content
+    assert b"423 Locked" in content
+    assert b"424 Failed Dependency" in content
+
+
+@pytest.mark.asyncio
+async def test_do_lock_complex_if_refresh_and_failures(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
+        return_value='"etag"',
+    )
+    lock_obj = await _new_provider_lock(dav_provider)
+
+    request = _make_lock_request(
+        RES_PATH_1,
+        headers={
+            "if": f'(<opaquelocktoken:{lock_obj.token}> ["etag"])',
+        },
+        with_body=False,
+    )
+    response = await dav_provider.do_lock(request)
+    assert response.status == 200
+
+    request = _make_lock_request(
+        RES_PATH_1,
+        headers={
+            "if": f'(<opaquelocktoken:{lock_obj.token}> ["wrong"])',
+        },
+        with_body=False,
+    )
+    response = await dav_provider.do_lock(request)
+    assert response.status == 412
+
+    request = _make_lock_request(
+        RES_PATH_1,
+        headers={
+            "if": (
+                f"(<opaquelocktoken:{lock_obj.token}> "
+                f"<opaquelocktoken:{lock_obj.token}>)"
+            )
+        },
+        with_body=False,
+    )
+    response = await dav_provider.do_lock(request)
+    assert response.status == 412
+
+
+@pytest.mark.asyncio
+async def test_do_lock_complex_if_without_token_creates(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
+        return_value='"etag"',
+    )
+    request = _make_lock_request(
+        DAVPath("/new-complex"),
+        headers={"if": '(["etag"])'},
+    )
+    response = await dav_provider.do_lock(request)
+    assert response.status == 201
+
+
+@pytest.mark.asyncio
+async def test_do_lock_refresh_returns_none_412(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    lock_obj = await _new_provider_lock(dav_provider)
+    mocker.patch.object(dav_provider.lock_keeper, "refresh", return_value=None)
+    request = _make_lock_request(
+        RES_PATH_1,
+        headers={"if": f"(<opaquelocktoken:{lock_obj.token}>)"},
+        with_body=False,
+    )
+    response = await dav_provider.do_lock(request)
+    assert response.status == 412
+
+
+@pytest.mark.asyncio
+async def test_do_lock_strict_out_of_scope_412(
+    dav_provider: DAVProvider,
+) -> None:
+    dav_provider.config.dav_lock.request_ifs_strict = True
+    lock_obj = await _new_provider_lock(dav_provider)
+    request = _make_lock_request(
+        RES_PATH_2,
+        headers={"if": f"(<opaquelocktoken:{lock_obj.token}>)"},
+        with_body=False,
+    )
+    response = await dav_provider.do_lock(request)
+    assert response.status == 412
+
+
+@pytest.mark.asyncio
+async def test_do_lock_complex_if_locked_without_token_423(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
+        return_value='"etag"',
+    )
+    await _new_provider_lock(dav_provider)
+    request = _make_lock_request(
+        RES_PATH_1,
+        headers={"if": '(["etag"])'},
+    )
+    response = await dav_provider.do_lock(request)
+    assert response.status == 423
+
+
+@pytest.mark.asyncio
+async def test_do_lock_complex_if_invalid_token_with_true_condition(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
+        return_value='"etag"',
+    )
+    request = _make_lock_request(
+        DAVPath("/new-invalid-token"),
+        headers={"if": '(<opaquelocktoken:not-a-uuid>) (["etag"])'},
+    )
+    response = await dav_provider.do_lock(request)
+    assert response.status == 201
+
+
+@pytest.mark.asyncio
+async def test_do_lock_complex_refresh_one_shared_lock(
+    dav_provider: DAVProvider,
+) -> None:
+    lock_obj1 = await _new_provider_lock(
+        dav_provider,
+        RES_PATH_1,
+        scope=DAVLockScope.SHARED,
+    )
+    await _new_provider_lock(
+        dav_provider,
+        RES_PATH_1,
+        scope=DAVLockScope.SHARED,
+    )
+    request = _make_lock_request(
+        RES_PATH_1,
+        headers={"if": f"(<opaquelocktoken:{lock_obj1.token}>)"},
+        with_body=False,
+    )
+    # two lists/conditions make it non-simple for the fast path
+    request.lock_ifs = [
+        DAVRequestIf(
+            RES_PATH_1,
+            [
+                [
+                    DAVRequestIfCondition(
+                        False, DAVRequestIfConditionType.TOKEN, str(lock_obj1.token)
+                    )
+                ],
+                [DAVRequestIfCondition(True, DAVRequestIfConditionType.NO_LOCK, "")],
+            ],
+        )
+    ]
+    response = await dav_provider.do_lock(request)
+    assert response.status == 200
+
+
+def test_check_lock_tokens_submitted(dav_provider: DAVProvider) -> None:
+    token = uuid4()
+    other_token = uuid4()
+    request_ifs = [
+        DAVRequestIf(
+            RES_PATH_1,
+            [
+                [
+                    DAVRequestIfCondition(
+                        False, DAVRequestIfConditionType.TOKEN, str(token)
+                    )
+                ]
+            ],
+        )
+    ]
+
+    assert dav_provider._check_lock_tokens_submitted(request_ifs, [token]) is True
+    assert (
+        dav_provider._check_lock_tokens_submitted(request_ifs, [token, other_token])
+        is False
+    )
+    assert dav_provider._check_lock_tokens_submitted([], []) is True
+
+
+@pytest.mark.asyncio
+async def test_check_request_ifs_strict_rules(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    dav_provider.config.dav_lock.request_ifs_strict = True
+    mocker.patch(
+        "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
+        side_effect=lambda path: ('"etag"' if path == RES_PATH_2 else '"other"'),
+    )
+
+    async def check(
+        groups: list[list[DAVRequestIfCondition]],
+        res_path: DAVPath = RES_PATH_1,
+        res_paths: list[DAVPath] | None = None,
+    ) -> tuple[bool, bool]:
+        return await dav_provider._check_request_ifs_with_res_paths(
+            request_ifs=[
+                DAVRequestIf(res_path, groups),
+            ],
+            res_paths=[res_path] if res_paths is None else res_paths,
+        )
+
+    # RFC 4918 10.4.8: Not DAV:no-lock is always true, positive no-lock false.
+    assert await check(
+        [[DAVRequestIfCondition(True, DAVRequestIfConditionType.NO_LOCK, "")]]
+    ) == (False, False)
+    assert await check(
+        [[DAVRequestIfCondition(False, DAVRequestIfConditionType.NO_LOCK, "")]]
+    ) == (False, True)
+
+    lock_obj = await _new_provider_lock(dav_provider)
+    # Condition true, but no lock token submitted -> 423.
+    assert await check(
+        [[DAVRequestIfCondition(True, DAVRequestIfConditionType.NO_LOCK, "")]]
+    ) == (True, False)
+
+    # Token submission is independent of the list that evaluates true.
+    assert await check(
+        [
+            [
+                DAVRequestIfCondition(
+                    False, DAVRequestIfConditionType.TOKEN, str(lock_obj.token)
+                ),
+                DAVRequestIfCondition(False, DAVRequestIfConditionType.ETAG, '"wrong"'),
+            ],
+            [DAVRequestIfCondition(False, DAVRequestIfConditionType.ETAG, '"other"')],
+        ],
+        res_path=RES_PATH_1,
+    ) == (False, False)
+
+    # Invalid tokens in a successful header do not crash evaluation/submission.
+    assert await check(
+        [
+            [DAVRequestIfCondition(False, DAVRequestIfConditionType.TOKEN, "not-uuid")],
+            [DAVRequestIfCondition(False, DAVRequestIfConditionType.ETAG, '"etag"')],
+        ],
+        res_path=RES_PATH_2,
+    ) == (False, False)
+
+    # Any tagged/no-tag list production can satisfy the header.
+    request_ifs = [
+        DAVRequestIf(
+            RES_PATH_1,
+            [[DAVRequestIfCondition(False, DAVRequestIfConditionType.ETAG, '"wrong"')]],
+        ),
+        DAVRequestIf(
+            RES_PATH_2,
+            [[DAVRequestIfCondition(False, DAVRequestIfConditionType.ETAG, '"etag"')]],
+        ),
+    ]
+    assert await dav_provider._check_request_ifs_with_res_paths(
+        request_ifs=request_ifs, res_paths=[]
+    ) == (False, False)
+
+    # Locked resource without submitted token but true ETag condition -> 423.
+    assert await dav_provider._check_request_ifs_with_res_paths(
+        request_ifs=[
+            DAVRequestIf(
+                RES_PATH_1,
+                [
+                    [
+                        DAVRequestIfCondition(
+                            False, DAVRequestIfConditionType.ETAG, '"other"'
+                        )
+                    ]
+                ],
+            )
+        ],
+        res_paths=[RES_PATH_1],
+    ) == (True, False)
+
+    # Legacy condition-only Not no-lock requires the resource to be locked.
+    strict_snapshot = dav_provider.lock_keeper.snapshot()
+    not_no_lock_if = DAVRequestIf(
+        RES_PATH_2,
+        [[DAVRequestIfCondition(True, DAVRequestIfConditionType.NO_LOCK, "")]],
+    )
+    assert (
+        await dav_provider._evaluate_if_conditions(
+            [not_no_lock_if], strict_snapshot, strict=False
+        )
+        is False
+    )
+    assert (
+        await dav_provider._evaluate_if_conditions(
+            [
+                DAVRequestIf(
+                    RES_PATH_1,
+                    [
+                        [
+                            DAVRequestIfCondition(
+                                True, DAVRequestIfConditionType.NO_LOCK, ""
+                            )
+                        ]
+                    ],
+                )
+            ],
+            strict_snapshot,
+            strict=False,
+        )
+        is True
+    )
+
+
+@pytest.mark.asyncio
+async def test_copy_and_move_strict_precondition_412(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    dav_provider.config.dav_lock.request_ifs_strict = True
+    mocker.patch(
+        "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
+        return_value='"etag"',
+    )
+    await _new_provider_lock(dav_provider)
+    if_conditions = [
+        [DAVRequestIfCondition(False, DAVRequestIfConditionType.ETAG, '"wrong"')]
+    ]
+
+    copy_request = create_dav_request_object(method="COPY", path=RES_PATH_1.raw)
+    copy_request.dst_path = DEFAULT_PREFIX.add_child("copy-dst")
+    copy_request.lock_ifs = [DAVRequestIf(RES_PATH_1, if_conditions)]
+    assert (await dav_provider.do_copy(copy_request)).status == 412
+
+    move_request = create_dav_request_object(method="MOVE", path=RES_PATH_1.raw)
+    move_request.dst_path = DEFAULT_PREFIX.add_child("move-dst")
+    move_request.lock_ifs = [DAVRequestIf(RES_PATH_1, if_conditions)]
+    assert (await dav_provider.do_move(move_request)).status == 412
+
+
+@pytest.mark.asyncio
+async def test_do_unlock_scope_child_and_if_conditions(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    lock_obj = await _new_provider_lock(
+        dav_provider,
+        COLLECTION_PATH,
+        depth=DAVDepth.INFINITY,
+    )
+    request = create_dav_request_object(
+        method="UNLOCK",
+        path=MEMBER_PATH.raw,
+        headers={"lock-token": f"<opaquelocktoken:{lock_obj.token}>"},
+    )
+    assert (await dav_provider.do_unlock(request)).status == 204
+    assert dav_provider.lock_keeper.get(lock_obj.token) is None
+
+    lock_obj = await _new_provider_lock(dav_provider, RES_PATH_1)
+    mocker.patch(
+        "asgi_webdav.provider.common.DAVProvider._get_res_etag_from_res_path",
+        return_value='"etag"',
+    )
+    request = create_dav_request_object(
+        method="UNLOCK",
+        path=RES_PATH_1.raw,
+        headers={
+            "lock-token": f"<opaquelocktoken:{lock_obj.token}>",
+            "if": '(["wrong"])',
+        },
+    )
+    assert (await dav_provider.do_unlock(request)).status == 412
+    assert dav_provider.lock_keeper.get(lock_obj.token) is not None
+
+    request = create_dav_request_object(
+        method="UNLOCK",
+        path=RES_PATH_1.raw,
+        headers={
+            "lock-token": f"<opaquelocktoken:{lock_obj.token}>",
+            "if": '(["etag"])',
+        },
+    )
+    assert (await dav_provider.do_unlock(request)).status == 204
+
+
+@pytest.mark.asyncio
+async def test_do_unlock_expired_token_409(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    lock_obj = await _new_provider_lock(dav_provider)
+    mocker.patch("asgi_webdav.constants.DAVLockObj.is_expired", return_value=True)
+    request = create_dav_request_object(
+        method="UNLOCK",
+        path=RES_PATH_1.raw,
+        headers={"lock-token": f"<opaquelocktoken:{lock_obj.token}>"},
+    )
+    response = await dav_provider.do_unlock(request)
+    assert response.status == 409
+    content = response.content
+    assert isinstance(content, bytes)
+    assert b"lock-token-matches-request-uri" in content
+
+
+@pytest.mark.asyncio
+async def test_check_request_ifs_empty_fast_path(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    spy = mocker.spy(dav_provider.lock_keeper, "snapshot")
+    result = await dav_provider._check_request_ifs_with_res_paths(
+        request_ifs=[], res_paths=[RES_PATH_1]
+    )
+    assert result == (False, False)
+    assert spy.call_count == 1
+    assert (
+        await dav_provider._evaluate_if_conditions(
+            [], dav_provider.lock_keeper.snapshot(), strict=True
+        )
+        is True
+    )
+    assert await dav_provider._check_request_if_with_res_paths(
+        DAVRequestIf(
+            RES_PATH_1,
+            [[DAVRequestIfCondition(False, DAVRequestIfConditionType.NO_LOCK, "")]],
+        )
+    ) == (False, True, set())
+
+
+@pytest.mark.asyncio
+async def test_create_propfind_response_snapshot_once_and_multi_lock(
+    dav_provider: DAVProvider, mocker: MockerFixture
+) -> None:
+    locked_file = DEFAULT_PREFIX.add_child("multi-locked-file")
+    await _new_provider_lock(
+        dav_provider,
+        DEFAULT_PREFIX,
+        depth=DAVDepth.INFINITY,
+        scope=DAVLockScope.SHARED,
+    )
+    await _new_provider_lock(
+        dav_provider,
+        locked_file,
+        depth=DAVDepth.ZERO,
+        scope=DAVLockScope.SHARED,
+    )
+    spy = mocker.spy(dav_provider.lock_keeper, "snapshot")
+    request = create_dav_request_object(method="PROPFIND", path=locked_file.raw)
+    request.propfind_fetch_all_property = True
+    result = await dav_provider.create_propfind_response(
+        request, {locked_file: make_dav_property(locked_file, False)}
+    )
+    assert spy.call_count == 1
+    assert result.count(b"<D:activelock>") == 2

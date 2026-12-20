@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum, IntEnum, StrEnum, auto
 from functools import cache, cached_property
-from time import time
+from time import monotonic
 from typing import Any, Protocol, TypeAlias
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -475,7 +475,7 @@ class DAVTime:
 # --- common
 # - https://datatracker.ietf.org/doc/html/rfc4918#section-10.7
 # The timeout value for TimeType "Second" MUST NOT be greater than 2^32-1.
-DAVLockTimeoutMaxValue = 2**32 - 1  # TODO: move into config ???
+DAVLockTimeoutMaxValue = 2**32 - 1
 
 
 class DAVLockScope(Enum):
@@ -526,7 +526,7 @@ class DAVRequestBodyLock:
 
 
 # --- lock:locker
-@dataclass
+@dataclass(frozen=True, eq=False)
 class DAVLockObj:
     owner: str
 
@@ -542,19 +542,26 @@ class DAVLockObj:
     timeout: int
     _expire: float = field(init=False)
 
-    @cached_property
+    @property
     def hash_value(self) -> int:
         return hash(self.token)
 
     def __post_init__(self) -> None:
-        self.update_expire()
+        object.__setattr__(self, "_expire", monotonic() + self.timeout)
 
-    def update_expire(self) -> None:
-        self._expire = time() + self.timeout
+    def with_timeout(self, timeout: int) -> DAVLockObj:
+        return DAVLockObj(
+            owner=self.owner,
+            path=self.path,
+            depth=self.depth,
+            token=self.token,
+            scope=self.scope,
+            timeout=timeout,
+        )
 
     def is_expired(self, now: float | None = None) -> bool:
         if now is None:
-            now = time()
+            now = monotonic()
 
         return self._expire <= now
 

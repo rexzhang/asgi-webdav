@@ -116,14 +116,41 @@ class WebHDFSProvider(DAVProvider):
         )
 
     async def _do_filestatus(
-        self, request: DAVRequest, url_path: DAVPath
+        self,
+        request: DAVRequest,
+        url_path: DAVPath,
+        username: str | None = None,
     ) -> tuple[int, FileStatus]:
-        actual_url = (
-            self.uri + f"{url_path}?op=GETFILESTATUS&doAs={request.user.username}"
-        )
+        if username is None:
+            username = request.username or ""
+        actual_url = self.uri + f"{url_path}?op=GETFILESTATUS&doAs={username}"
         response = await self.client.get(actual_url)
         response.raise_for_status()
         return response.status_code, response.json()["FileStatus"]
+
+    async def _get_lock_target_status(
+        self, request: DAVRequest, path: DAVPath
+    ) -> FileStatus | None:
+        username = request.username
+        url_path = self._get_url_path(path, username)
+        try:
+            _, status = await self._do_filestatus(request, url_path, username=username)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+        return status
+
+    async def _parent_collection_exists(
+        self, request: DAVRequest, parent_dist_path: DAVPath
+    ) -> bool:
+        status = await self._get_lock_target_status(request, parent_dist_path)
+        return status is not None and status.get("type") == "DIRECTORY"
+
+    async def _lock_target_exists(
+        self, request: DAVRequest, target_dist_path: DAVPath
+    ) -> bool:
+        return await self._get_lock_target_status(request, target_dist_path) is not None
 
     async def _create_dav_property_obj(
         self,

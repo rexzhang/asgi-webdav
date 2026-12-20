@@ -265,6 +265,29 @@ async def test_do_mkcol_root_returns_201() -> None:
 
 
 @pytest.mark.asyncio
+async def test_lock_parent_and_target_hooks() -> None:
+    provider = MemoryProvider(
+        config=Config(),
+        prefix=DAVPath("/memory"),
+        uri="memory:///",
+        home_dir=False,
+        read_only=False,
+        ignore_property_extra=False,
+    )
+    provider.fs.add_node(DAVPath("/file"), content=b"x")
+    provider.fs.add_node(DAVPath("/dir"))
+    request = create_dav_request_object(method="LOCK", path="/memory/file")
+
+    assert await provider._parent_collection_exists(request, DAVPath("/")) is True
+    assert await provider._parent_collection_exists(request, DAVPath("/file")) is False
+    assert (
+        await provider._parent_collection_exists(request, DAVPath("/missing")) is False
+    )
+    assert await provider._lock_target_exists(request, DAVPath("/file")) is True
+    assert await provider._lock_target_exists(request, DAVPath("/dir")) is True
+    assert await provider._lock_target_exists(request, DAVPath("/missing")) is False
+
+
 async def test_do_proppatch_ignore_and_missing(tmp_path: Path) -> None:
     # ignore_property_extra: PROPPATCH is a no-op 207
     provider = MemoryProvider(

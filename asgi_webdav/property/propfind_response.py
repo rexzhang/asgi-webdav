@@ -44,7 +44,7 @@ _EXTRA_NAME_RE = re.compile(r"\w[\w.\-]*\Z")
 @dataclass(frozen=True, slots=True)
 class PropfindEntry:
     dav_property: DAVProperty
-    lock_obj: DAVLockObj | None
+    lock_objs: tuple[DAVLockObj, ...]
 
 
 def _extra_element_name(ns_map: dict[str, str], ns: str, key: str) -> str | None:
@@ -62,12 +62,12 @@ def _extra_element_name(ns_map: dict[str, str], ns: str, key: str) -> str | None
     return f"{ns_id}:{key}"
 
 
-def _render_lock_discovery(lock_obj: DAVLockObj) -> str:
+def _render_activelock(lock_obj: DAVLockObj) -> str:
     # keep element order in sync with DAVProvider._create_data_lock_discovery
     # (provider/common.py, LOCK response path)
     lockroot_href = quote_href(lock_obj.path.raw)
     return (
-        "<D:lockdiscovery><D:activelock>"
+        "<D:activelock>"
         "<D:locktype><D:write/></D:locktype>"
         f"<D:lockscope><D:{lock_obj.scope.value}/></D:lockscope>"
         f"<D:depth>{lock_obj.depth.value}</D:depth>"
@@ -77,8 +77,15 @@ def _render_lock_discovery(lock_obj: DAVLockObj) -> str:
         f"<D:href>opaquelocktoken:{lock_obj.token}</D:href>"
         "</D:locktoken>"
         f"<D:lockroot><D:href>{lockroot_href}</D:href></D:lockroot>"
-        "</D:activelock></D:lockdiscovery>"
+        "</D:activelock>"
     )
+
+
+def _render_lock_discovery(lock_objs: Sequence[DAVLockObj]) -> str:
+    if not lock_objs:
+        return "<D:lockdiscovery/>"
+    activelocks = "".join(_render_activelock(lock_obj) for lock_obj in lock_objs)
+    return f"<D:lockdiscovery>{activelocks}</D:lockdiscovery>"
 
 
 PropfindBasicDataGenerator = Callable[[DAVPropertyBasicData], dict[str, str | int]]
@@ -159,10 +166,7 @@ def render_propfind_multistatus(
                 continue
             parts.append(f"<{name}>{escape(value)}</{name}>")
 
-        if entry.lock_obj is None:
-            parts.append("<D:lockdiscovery/>")
-        else:
-            parts.append(_render_lock_discovery(entry.lock_obj))
+        parts.append(_render_lock_discovery(entry.lock_objs))
 
         parts.append(f"</D:prop><D:status>{STATUS_OK}</D:status></D:propstat>")
 

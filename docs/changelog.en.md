@@ -19,6 +19,12 @@
         - Move property types, models, XML helpers, and PROPFIND/PROPPATCH request parsers into asgi_webdav.property; keep deprecated re-exports until v2.5.0
     - fix(proppatch): preserve request property namespaces in 207 responses
         - Echo request property namespaces with root namespace declarations and NCName validation
+    - feat(lock): replace lock keeper with immutable snapshot state
+        - Read lock paths without asyncio locks or full-table scans; publish serialized copy-on-write snapshots
+        - Report all visible locks in PROPFIND and support dav_lock.timeout_max configuration
+    - fix(lock): harden WebDAV lock protocol handling
+        - Evaluate strict If headers, allow complex LOCK refresh If conditions, and reject malformed If headers with 400
+        - Check LOCK parent collections and report descendant conflicts with 207, and return RFC UNLOCK 409 responses with precondition XML
 - Performance:
     - perf(compression): stream gzip and offload bounded large-response compression
         - zlib streaming with aggregated ASGI body writes; per-loop worker pools controlled by compression.worker_count (default 2, range 0..64), with sync fallback when lifespan state is unavailable
