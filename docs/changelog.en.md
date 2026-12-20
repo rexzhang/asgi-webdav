@@ -79,6 +79,7 @@
     - build(deps): migrate WebHDFS client from httpx to httpx2
         - Require httpx2~=2.18 and httpx2-kerberos~=2.1 in requirements.d/webhdfs.txt
         - Switch WebHDFSProvider and perf dependency checks to httpx2
+        - Defer httpx2 and httpx2_kerberos imports until WebHDFSProvider initialization
 - Development:
     - feat(cli): add asgi-webdav version subcommand printing the bare version (same output as -V); planned to grow into an engineering diagnostics mode later
     - fix(cli): `--logging-no-use-colors` takes effect when used alone (was mis-mapped to the datetime switch)

@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import subprocess
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -1119,22 +1120,38 @@ def _url_endswith(url: str, suffix: str) -> bool:
     return url.split("?")[0].endswith(suffix)
 
 
+def test_webhdfs_import_does_not_load_httpx2() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    code = (
+        "import sys; import asgi_webdav.provider.webhdfs as webhdfs; "
+        "print('httpx2' in sys.modules, 'httpx2_kerberos' in sys.modules)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "False False"
+
+
+@pytest.mark.parametrize("missing_module", ["httpx2", "httpx2_kerberos"])
 def test_optional_dependency_missing_raises_init_failed(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, missing_module: str
 ) -> None:
     import asgi_webdav.provider.webhdfs as webhdfs_module
 
-    # a None entry in sys.modules makes "import httpx2" raise ImportError;
+    # a None entry in sys.modules makes the lazy import raise ImportError;
     # load a private copy so the real module (and its classes) stay untouched
-    monkeypatch.setitem(sys.modules, "httpx2", None)
+    monkeypatch.setitem(sys.modules, missing_module, None)
     spec = importlib.util.spec_from_file_location(
-        "_webhdfs_without_httpx", Path(webhdfs_module.__file__)
+        "_webhdfs_without_httpx2", Path(webhdfs_module.__file__)
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
-    assert module._HTTPX_AVAILABLE is False
     with pytest.raises(DAVExceptionProviderInitFailed):
         module.WebHDFSProvider(
             config=Config(),
