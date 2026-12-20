@@ -1986,17 +1986,17 @@
                   
 
 <h1 id="webhdfs-provider">WebHDFS Provider<a class="headerlink" href="#webhdfs-provider" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-20'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-20T11:05:11+00:00'>2026-12-20</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_author'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div></div></div></div></div>
 
 <h2 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">&para;</a></h2>
 <p>This provider integrates <strong>WebHDFS</strong> as a backend for the ASGI WebDAV server. It enables read/write access to an HDFS cluster over HTTP(S), using the <a href="https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/WebHDFS.html">WebHDFS REST API</a>.</p>
-<p>This implementation is <strong>async</strong>, based on <code>httpx</code>, and supports optional <strong>Kerberos authentication</strong> via <code>httpx-kerberos</code>. It supports user <strong>impersonation</strong> through the <code>doAs</code> query parameter when Kerberos is enabled.</p>
+<p>This implementation is <strong>async</strong>, based on <code>httpx2</code>, and supports optional <strong>Kerberos authentication</strong> via <code>httpx2-kerberos</code>. It supports user <strong>impersonation</strong> through the <code>doAs</code> query parameter when Kerberos is enabled.</p>
 <hr />
 <h2 id="features">Features<a class="headerlink" href="#features" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Full support for WebHDFS API over HTTP</li>
-<li>Async implementation using <code>httpx</code></li>
-<li>Optional Kerberos authentication via <code>httpx-kerberos</code></li>
+<li>Async implementation using <code>httpx2</code></li>
+<li>Optional Kerberos authentication via <code>httpx2-kerberos</code></li>
 <li>User impersonation (<code>doAs</code>)</li>
 <li>Optional integration with LDAP</li>
 </ul>
@@ -2022,7 +2022,7 @@
 <li>Unauthenticated WebHDFS will accept the user.name query parameter as-is. No verification is done.</li>
 <li>
 <p>Kerberos (recommended)
-   If Kerberos is configured on the server and httpx-kerberos is installed:</p>
+   If Kerberos is configured on the server and httpx2-kerberos is installed:</p>
 </li>
 <li>
 <p>The WebDAV server authenticates as a Kerberos principal.</p>
@@ -2035,14 +2035,14 @@
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>pip<span class="w"> </span>install<span class="w"> </span>ASGIWebDAV<span class="o">[</span>webhdfs<span class="o">]</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
 </span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="c1"># or</span>
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>pip<span class="w"> </span>install<span class="w"> </span>httpx<span class="w"> </span>httpx-kerberos
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>pip<span class="w"> </span>install<span class="w"> </span>httpx2<span class="w"> </span>httpx2-kerberos
 </span></code></pre></div>
 <h2 id="key-components">Key Components<a class="headerlink" href="#key-components" title="Permanent link">&para;</a></h2>
 <ul>
 <li>WebHDFSProvider: Implements abstract provider interface.</li>
 <li>Redirect Handling: Handles 307 redirects issued by the NameNode.</li>
 <li>Impersonation Logic: Injects doAs param when Kerberos is used.</li>
-<li>Streaming Support: Uses <code>httpx</code>'s async streaming for large files.</li>
+<li>Streaming Support: Uses <code>httpx2</code>'s async streaming for large files.</li>
 </ul>
 <h2 id="ldap-integration-optional">LDAP Integration (Optional)<a class="headerlink" href="#ldap-integration-optional" title="Permanent link">&para;</a></h2>
 <p>Although not required, integrating with an LDAP server allows:</p>
