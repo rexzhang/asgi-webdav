@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import AsyncIterator
 from logging import getLogger
-from typing import Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
 from urllib.parse import quote, urlencode
 
 from asgiref.typing import HTTPDisconnectEvent, HTTPRequestEvent
@@ -38,11 +38,22 @@ from asgi_webdav.request import DAVRequest
 
 logger = getLogger(__name__)
 
-_httpx2 = _LazyModule(
-    "from httpx2 import AsyncClient, HTTPError, HTTPStatusError",
-    "from httpx2_kerberos import HTTPKerberosAuth",
-    name=__name__,
-)
+if TYPE_CHECKING:
+    import httpx2
+
+    class _Httpx2Namespace(Protocol):
+        AsyncClient: type[httpx2.AsyncClient]
+        HTTPError: type[httpx2.HTTPError]
+        HTTPStatusError: type[httpx2.HTTPStatusError]
+        HTTPKerberosAuth: type[Any]
+
+    _httpx2: _Httpx2Namespace
+else:
+    _httpx2 = _LazyModule(
+        "from httpx2 import AsyncClient, HTTPError, HTTPStatusError\n"
+        "from httpx2_kerberos import HTTPKerberosAuth",
+        name=__name__,
+    )
 
 
 class FileStatus(TypedDict):
