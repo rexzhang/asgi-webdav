@@ -2668,7 +2668,7 @@
                   
 
 <h1 id="config-file">Config File<a class="headerlink" href="#config-file" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-20'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-20T03:39:44+00:00'>2026-12-20</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-20'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-20T08:09:31+00:00'>2026-12-20</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
 
 <h2 id="webdavtoml-file"><code>webdav.toml</code> file<a class="headerlink" href="#webdavtoml-file" title="Permanent link">&para;</a></h2>
 <h3 id="convert-json-to-toml">Convert <code>.json</code> to <code>.toml</code><a class="headerlink" href="#convert-json-to-toml" title="Permanent link">&para;</a></h3>
@@ -3268,7 +3268,7 @@ templates.</p>
 <h3 id="provider-object"><code>Provider</code> Object<a class="headerlink" href="#provider-object" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Introduced in 0.1</li>
-<li>Last updated in 2.2.x</li>
+<li>Last updated in 2.3.x</li>
 </ul>
 <table>
 <thead>
@@ -3314,12 +3314,18 @@ templates.</p>
 <td>int</td>
 <td><code>1048576</code></td>
 </tr>
+<tr>
+<td>max_depth</td>
+<td>int</td>
+<td><code>99</code></td>
+</tr>
 </tbody>
 </table>
 <ul>
 <li>When <code>read_only</code> is <code>true</code>; it is a read only directory, include subdirectories.</li>
 <li>When <code>ignore_property_extra</code> is <code>true</code>; The Provider ignores the extra property, based on the Provider's implementation.</li>
 <li><code>put_buffer_max_size</code>: PUT bodies up to this size are buffered in memory so the whole write (stat + temp file + rename) runs as one worker-thread hop; file system provider only. <code>0</code> disables buffering (always stream to the temp file).</li>
+<li><code>max_depth</code>: maximum PROPFIND Depth: infinity recursion depth relative to the request path (positive integer, default <code>99</code>); exceeding the budget returns <code>403</code> with <code>DAV:propfind-finite-depth</code>.</li>
 </ul>
 <h3 id="provider-type">Provider Type<a class="headerlink" href="#provider-type" title="Permanent link">&para;</a></h3>
 <ul>

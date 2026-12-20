@@ -2504,7 +2504,7 @@
                   
 
 <h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2022-02-26'><span class='material-icons' data-icon='doc_created'></span><time datetime='2022-02-26T10:24:03+00:00'>2022-02-26</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-20'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-20T04:34:23+00:00'>2026-12-20</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div><div class='avatar-wrapper' data-name='Pau Tallada Crespí' data-tippy-content data-tippy-raw='<a href="mailto:pau.tallada@gmail.com">Pau Tallada Crespí</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='pau.tallada@gmail.com' /></div><div class='avatar-wrapper' data-name='sbogaart@pic.es' data-tippy-content data-tippy-raw='<a href="mailto:sbogaart@pic.es">sbogaart@pic.es</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='sbogaart@pic.es' /></div><div class='avatar-wrapper' data-name='silviavandenbogaartmarzola' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">silviavandenbogaartmarzola</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2022-02-26'><span class='material-icons' data-icon='doc_created'></span><time datetime='2022-02-26T10:24:03+00:00'>2022-02-26</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-20'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-20T08:09:31+00:00'>2026-12-20</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div><div class='avatar-wrapper' data-name='Pau Tallada Crespí' data-tippy-content data-tippy-raw='<a href="mailto:pau.tallada@gmail.com">Pau Tallada Crespí</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='pau.tallada@gmail.com' /></div><div class='avatar-wrapper' data-name='sbogaart@pic.es' data-tippy-content data-tippy-raw='<a href="mailto:sbogaart@pic.es">sbogaart@pic.es</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='sbogaart@pic.es' /></div><div class='avatar-wrapper' data-name='silviavandenbogaartmarzola' data-tippy-content data-tippy-raw='<a href="mailto:marzolasilvia3@gmail.com">silviavandenbogaartmarzola</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='marzolasilvia3@gmail.com' /></div></div></div></div></div>
 
 <h2 id="next">Next<a class="headerlink" href="#next" title="Permanent link">&para;</a></h2>
 <ul>
@@ -2547,6 +2547,13 @@
 <li>fix(lock): harden WebDAV lock protocol handling<ul>
 <li>Evaluate strict If headers, allow complex LOCK refresh If conditions, and reject malformed If headers with 400</li>
 <li>Check LOCK parent collections and report descendant conflicts with 207, and return RFC UNLOCK 409 responses with precondition XML</li>
+</ul>
+</li>
+<li>feat(propfind): optimize listing and align RFC 4918 semantics<ul>
+<li>Single-worker filesystem PROPFIND scan with sharded attribute construction and bounded render offload</li>
+<li>Support allprop + include, propname, named live properties, dead-property filtering, and on-demand attribute computation</li>
+<li>Add XML 400 diagnostics, configurable provider max_depth with 403 propfind-finite-depth, multi-provider infinity recursion with lock discovery, WebHDFS infinity rejection, and default PROPFIND Depth infinity</li>
+<li>Precompile hide/permission rules and remove per-entry lock and debug-log formatting overhead</li>
 </ul>
 </li>
 </ul>
@@ -2612,6 +2619,10 @@
 <li>Dependencies:<ul>
 <li>build(deps): upgrade bonsai from 1.5.x to 1.6.0<ul>
 <li>Wheels now bundle OpenLDAP/SASL/Kerberos/OpenSSL (macOS 15+, cp315 included), fixing the import failure on Python 3.15</li>
+</ul>
+</li>
+<li>build(deps): upgrade xmltodict from 1.0.x to 1.1.x<ul>
+<li>Require ~=1.1.1 in requirements.d/basic.txt and verify XML/PROPFIND compatibility</li>
 </ul>
 </li>
 </ul>
