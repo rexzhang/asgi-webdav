@@ -22,6 +22,10 @@ working:
         ✔ UNLOCK 的 token 不匹配时应返回 409 + lock-token-matches-request-uri (RFC 4918 §9.11.1, asgi_webdav/provider/common.py:1268) @done(26-12-19 22:25)
         ✔ DAVLockTimeoutMaxValue 常量改为可配置 (asgi_webdav/constants.py:448) @done(26-12-19 22:25)
         ☐ lock_ifs 实际不会出现多个 DAVRequestIf, 考虑精简代码提升性能 (asgi_webdav/request.py:493)
+        ☐ 优化锁写路径快照重建开销 (锁量增长时 O(N log N) 放大)
+            - 实测(26-12-20, 进程内基准): 5000 把锁时 refresh 1609µs / release 2805µs / create 1703µs, 旧实现 0.875 / 2.5 / 1596µs; 读路径已显著改善(query_path 0.92µs vs 916µs, 1000 锁 PROPFIND 8.6ms vs 184~202ms)
+            - 病灶: 每次 create/refresh/release 都经 _from_maps 复制 by_token/by_path/order 并 sorted(by_path) 重建快照 (asgi_webdav/lock.py:46-57, 181-254), 且 without_expired 每次全量扫描 token
+            - 方向: 增量快照或按需排序/延迟清理, 保持读路径 O(depth)/O(log N) 索引优势; 低锁量端到端 LOCK/UNLOCK/refresh ~70µs 与旧版持平
         ✔ If 头中解析失败的片段被静默丢弃 (asgi_webdav/request.py:233) @done(26-12-19 22:25)
     ☐ 梳理 PROPFIND 等 XML 解析和生成代码 @low
         ☐ D1 PROPFIND 目录枚举批量化 + allprop dead properties
