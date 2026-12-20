@@ -18,48 +18,48 @@
   "pytest": {
     "exit_code": 0,
     "failed": 0,
-    "passed": 1037,
-    "tail": "est/venv-py315/lib/python3.15/site-packages/asyncssh/crypto/misc.py:36: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n    PyCAPublicKey = Union[dsa.DSAPublicKey, rsa.RSAPublicKey,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n1037 passed, 1 skipped, 1 xfailed, 2 warnings in 5.73s\n"
+    "passed": 1041,
+    "tail": "est/venv-py315/lib/python3.15/site-packages/asyncssh/crypto/misc.py:36: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n    PyCAPublicKey = Union[dsa.DSAPublicKey, rsa.RSAPublicKey,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n1041 passed, 1 skipped, 1 xfailed, 2 warnings in 5.89s\n"
   },
   "smoke": {
     "event_loop": "uvloop",
     "get-4k": {
       "errors": 0,
-      "requests": 22893,
+      "requests": 23533,
       "status_counts": {
-        "2xx": 22893
+        "2xx": 23533
       }
     },
     "options": {
       "errors": 0,
-      "requests": 94773,
+      "requests": 110179,
       "status_counts": {
-        "2xx": 94773
+        "2xx": 110179
       }
     },
     "propfind-1-100": {
       "errors": 0,
-      "requests": 1446,
+      "requests": 1427,
       "status_counts": {
-        "2xx": 1446
+        "2xx": 1427
       }
     },
     "put-4k": {
       "content_length": 4096,
       "content_verified": true,
       "errors": 0,
-      "requests": 27120,
+      "requests": 27155,
       "status_counts": {
-        "2xx": 27120
+        "2xx": 27155
       }
     },
     "put-stress": {
       "content_length": 4096,
       "content_verified": true,
       "errors": 0,
-      "requests": 27208,
+      "requests": 26418,
       "status_counts": {
-        "2xx": 27208
+        "2xx": 26418
       }
     },
     "server_runtime": {

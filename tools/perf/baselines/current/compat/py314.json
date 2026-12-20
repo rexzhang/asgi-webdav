@@ -18,48 +18,48 @@
   "pytest": {
     "exit_code": 0,
     "failed": 0,
-    "passed": 1038,
-    "tail": "x/p/asgi-webdav/.venv314/lib/python3.14/site-packages/asyncssh/crypto/misc.py:36: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n    PyCAPublicKey = Union[dsa.DSAPublicKey, rsa.RSAPublicKey,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n1038 passed, 1 xfailed, 2 warnings in 11.38s\n"
+    "passed": 1042,
+    "tail": "x/p/asgi-webdav/.venv314/lib/python3.14/site-packages/asyncssh/crypto/misc.py:36: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.\n    PyCAPublicKey = Union[dsa.DSAPublicKey, rsa.RSAPublicKey,\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n1042 passed, 1 xfailed, 2 warnings in 11.09s\n"
   },
   "smoke": {
     "event_loop": "uvloop",
     "get-4k": {
       "errors": 0,
-      "requests": 20392,
+      "requests": 20618,
       "status_counts": {
-        "2xx": 20392
+        "2xx": 20618
       }
     },
     "options": {
       "errors": 0,
-      "requests": 60870,
+      "requests": 58091,
       "status_counts": {
-        "2xx": 60870
+        "2xx": 58091
       }
     },
     "propfind-1-100": {
       "errors": 0,
-      "requests": 1662,
+      "requests": 1735,
       "status_counts": {
-        "2xx": 1662
+        "2xx": 1735
       }
     },
     "put-4k": {
       "content_length": 4096,
       "content_verified": true,
       "errors": 0,
-      "requests": 23629,
+      "requests": 21993,
       "status_counts": {
-        "2xx": 23629
+        "2xx": 21993
       }
     },
     "put-stress": {
       "content_length": 4096,
       "content_verified": true,
       "errors": 0,
-      "requests": 23835,
+      "requests": 21340,
       "status_counts": {
-        "2xx": 23835
+        "2xx": 21340
       }
     },
     "server_runtime": {

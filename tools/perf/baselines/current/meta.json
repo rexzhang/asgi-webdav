@@ -35,8 +35,8 @@
   ],
   "platform": "darwin",
   "project": {
-    "git_commit": "e792e8160d43d8238d65a33448c1e7e9cd64ddaa",
-    "git_describe": "v2.3.0-28-ge792e81",
+    "git_commit": "1c36e97cba74ade2ff2a067798bbc3352598ebec",
+    "git_describe": "v2.3.0-33-g1c36e97",
     "git_dirty": false,
     "project_version": "2.3.0"
   },
@@ -53,5 +53,5 @@
     "repeats": 5,
     "warmup": 1
   },
-  "timestamp": "2026-12-20T16:15:28+08:00"
+  "timestamp": "2026-12-20T20:16:19+08:00"
 }
