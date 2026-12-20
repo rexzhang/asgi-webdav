@@ -2454,7 +2454,7 @@
 </span></code></pre></div>
 <p><code>report</code> 把所有已存基线（output 库）串成集成趋势报告写入 <code>output/perf/report/trend/</code>（命名与保留规则见 §10）：KPI 磁贴（首基线 → 最新基线）+ 每视图图表（html 内嵌 + svg/md 附属）。<code>baseline plot</code> 保留用于临时切一个指标/子集看折线。零绘图依赖（纯 stdlib SVG）。</p>
 <h2 id="5">5. 版本发布完整性能测试流程<a class="headerlink" href="#5" title="Permanent link">&para;</a></h2>
-<p>完整性能测试 = <strong>所有环境</strong>（macOS host + lima VM）× <strong>所有解释器</strong>（host：py314、py315；VM：py315-lima、py315t-lima）× 默认 workload（9 项）× 并发（&frac14;/16）× 5 次取中位；压缩专项 workload 是显式选择项，不计入默认 9 项。仅跑 host 腿不算完整测试。</p>
+<p>完整性能测试 = <strong>所有环境</strong>（macOS host + lima VM）× <strong>所有解释器</strong>（host：py314、py315；VM：py315-lima、py315t-lima）× 默认 workload（9 项）× 并发（1/4/16）× 5 次取中位；压缩专项 workload 是显式选择项，不计入默认 9 项。仅跑 host 腿不算完整测试。</p>
 <p>所有腿通过 <code>--run-dir</code> 合并进同一 run 目录；<strong>严格串行执行</strong>（lima VM 与宿主共享 CPU，并行互污）：</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nv">RUN</span><span class="o">=</span>output/perf/run-&lt;时间戳&gt;
 </span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>
