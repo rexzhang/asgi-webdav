@@ -2668,7 +2668,7 @@
                   
 
 <h1 id="config-file">Config File<a class="headerlink" href="#config-file" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-21'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-21T08:28:39+00:00'>2026-12-21</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-21'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-21T15:10:17+00:00'>2026-12-21</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
 
 <h2 id="webdavtoml-file"><code>webdav.toml</code> file<a class="headerlink" href="#webdavtoml-file" title="Permanent link">&para;</a></h2>
 <h3 id="convert-json-to-toml">Convert <code>.json</code> to <code>.toml</code><a class="headerlink" href="#convert-json-to-toml" title="Permanent link">&para;</a></h3>
@@ -3658,7 +3658,7 @@ templates.</p>
 <h3 id="logging-object"><code>logging</code> Object<a class="headerlink" href="#logging-object" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Introduced in 1.4</li>
-<li>Last updated in 1.4</li>
+<li>Last updated in 2.4.x</li>
 </ul>
 <table>
 <thead>
@@ -3689,8 +3689,24 @@ templates.</p>
 <td>bool</td>
 <td><code>true</code></td>
 </tr>
+<tr>
+<td>access_log</td>
+<td>bool</td>
+<td><code>true</code></td>
+</tr>
+<tr>
+<td>admin_log</td>
+<td>bool</td>
+<td><code>false</code></td>
+</tr>
 </tbody>
 </table>
+<ul>
+<li><code>enable=false</code> disables application and uvicorn logging after configuration is loaded.</li>
+<li><code>level</code> controls application log level; uvicorn logs are always limited to <code>WARNING</code> and above, so uvicorn <code>INFO</code> and below are closed even when the application level is <code>DEBUG</code> or <code>INFO</code>.</li>
+<li><code>access_log=false</code> disables the per-request application access log; uvicorn access logging is always disabled.</li>
+<li><code>admin_log=true</code> captures recent application logs (up to 100 entries) for the <code>/_/admin/logging</code> page; it is off by default.</li>
+</ul>
 
 
 
