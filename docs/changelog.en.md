@@ -2,6 +2,8 @@
 
 ## Next
 
+## 2.4.0 - 20261221
+
 - Breaking change:
     - feat(cli)!: the bare asgi-webdav [OPTIONS] form is removed
         - start the server via asgi-webdav serve [OPTIONS]; add serve to scripts and container CMDs
