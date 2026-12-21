@@ -247,6 +247,11 @@ HTML autoescaping is enabled and missing variables
 raise an error. User-controlled values are passed to templates raw and escaped by
 Jinja2.
 
+Admin pages are served with `Content-Security-Policy: default-src 'none'; sandbox`
+and `X-Content-Type-Options: nosniff`. Custom admin templates must not rely on
+inline scripts, inline styles, forms, or external resources because the policy
+blocks them.
+
 Static files such as `styles.css` are served from disk by the static middleware
 and are never parsed by Jinja2; startup validation only checks `*.html`
 templates.

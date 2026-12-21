@@ -114,6 +114,11 @@ Create `my-templates/admin/index.html`:
 </html>
 ```
 
+Admin pages are served with `Content-Security-Policy: default-src 'none'; sandbox`
+and `X-Content-Type-Options: nosniff`. Custom admin templates must not rely on
+inline scripts, inline styles, forms, or external resources because the policy
+blocks them.
+
 ## Partial customisation
 
 You only need to override the files you want to change. For example, to customise only the 401 page while keeping all other templates as bundled:

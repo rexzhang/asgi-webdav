@@ -46,6 +46,10 @@ logger = getLogger(__name__)
 
 _service_abnormal_exit_message = "ASGI WebDAV Server has stopped working!"
 _warned_missing_compression_service = False
+_ADMIN_PAGE_SECURITY_HEADERS: dict[bytes, bytes] = {
+    b"Content-Security-Policy": b"default-src 'none'; sandbox",
+    b"X-Content-Type-Options": b"nosniff",
+}
 
 
 def _get_compression_service(
@@ -163,6 +167,7 @@ class DAVApp:
             status, data = await self.web_page.enter(request)
             return request, DAVResponse(
                 status=status,
+                headers=dict(_ADMIN_PAGE_SECURITY_HEADERS),
                 content=data.encode("utf-8"),
             )
 

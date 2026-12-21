@@ -11,6 +11,9 @@
         - Reject Digest authentication for hashlib, LDAP, and malformed password entries instead of using an empty HA1
         - Gate Digest verification on http_digest_auth policy, validate signed nonces with nc replay checks and request binding, and compare credentials in constant time
         - Reported by [Nuryudi BREAKDOWN (bakayaroww)](https://github.com/bakayaroww)
+    - fix(admin): harden admin pages against stored XSS
+        - Render admin log messages through autoescaped templates and serve admin pages with CSP and nosniff headers
+        - Reported by [Nuryudi BREAKDOWN (bakayaroww)](https://github.com/bakayaroww)
 - WebDAV support:
     - feat(compression): negotiate and stream compressed responses
         - gzip/deflate/zstd selection from multi-value Accept-Encoding with q-values, Vary, weak ETags, 406 handling, and 206/416/no-body/HEAD hard bypasses

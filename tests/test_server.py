@@ -3,6 +3,7 @@ import logging
 import sys
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import patch
 
 import pytest
 from asgi_middleware_static_file import ASGIMiddlewareStaticFile
@@ -39,6 +40,31 @@ AUTHORIZATION_HEADERS = {
     "user-agent": "pytest",
 }
 
+ADMIN_LOGGING_PATH = "/_/admin/logging"
+ADMIN_ROOT_PATH = "/_"
+XSS_PAYLOAD = "<img src=x onerror=window.__logxss=1>"
+XSS_ESCAPED_PAYLOAD = "&lt;img src=x onerror=window.__logxss=1&gt;"
+CONTENT_TYPE_HEADER = b"content-type"
+HTML_CONTENT_TYPE = b"text/html"
+CSP_HEADER = b"content-security-policy"
+CSP_VALUE = b"default-src 'none'; sandbox"
+NOSNIFF_HEADER = b"x-content-type-options"
+NOSNIFF_VALUE = b"nosniff"
+
+ADMIN_CONFIG_OBJECT: dict[str, Any] = {
+    "account_mapping": [
+        {
+            "username": USERNAME,
+            "password": PASSWORD,
+            "permissions": ["+"],
+            "admin": True,
+        },
+    ],
+    "provider_mapping": [
+        {"prefix": "/", "uri": "memory:///"},
+    ],
+}
+
 
 @pytest.fixture()
 def clean_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -52,6 +78,11 @@ def clean_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture()
 def dav_app() -> DAVApp:
     return DAVApp(generate_config_from_dict(CONFIG_OBJECT))
+
+
+@pytest.fixture()
+def admin_dav_app() -> DAVApp:
+    return DAVApp(generate_config_from_dict(ADMIN_CONFIG_OBJECT))
 
 
 class BodyReceive:
@@ -128,6 +159,9 @@ async def test_dav_app_call_get_and_copy(dav_app: DAVApp) -> None:
 
     assert fake_send_channel.status == 200
     assert fake_send_channel.bodys == [b"12345"]
+    headers = dict(fake_send_channel.headers)
+    assert CSP_HEADER not in headers
+    assert NOSNIFF_HEADER not in headers
 
 
 async def test_handle_wrong_credentials_401(dav_app: DAVApp) -> None:
@@ -148,6 +182,65 @@ async def test_handle_admin_root_page(dav_app: DAVApp) -> None:
     assert response.status == 200
     content = await get_response_content(response)
     assert b"/_/admin/logging" in content
+
+
+@pytest.mark.parametrize("path", [ADMIN_ROOT_PATH, ADMIN_LOGGING_PATH])
+async def test_admin_pages_emit_security_headers(
+    admin_dav_app: DAVApp, path: str
+) -> None:
+    scope = get_scope("GET", path)
+    send_channel = ASGIFakeSend()
+
+    await admin_dav_app(scope, BodyReceive(b""), send_channel)
+
+    headers = dict(send_channel.headers)
+    assert send_channel.status == 200
+    assert headers[CONTENT_TYPE_HEADER] == HTML_CONTENT_TYPE
+    assert headers[CSP_HEADER] == CSP_VALUE
+    assert headers[NOSNIFF_HEADER] == NOSNIFF_VALUE
+
+
+async def test_admin_logging_page_escapes_log_messages(admin_dav_app: DAVApp) -> None:
+    scope = get_scope("GET", ADMIN_LOGGING_PATH)
+    send_channel = ASGIFakeSend()
+
+    with patch("asgi_webdav.web_page.get_log_messages", return_value=[XSS_PAYLOAD]):
+        await admin_dav_app(scope, BodyReceive(b""), send_channel)
+
+    body = b"".join(send_channel.bodys).decode("utf-8")
+    assert XSS_ESCAPED_PAYLOAD in body
+    assert XSS_PAYLOAD not in body
+
+
+async def test_admin_logging_page_requires_admin(dav_app: DAVApp) -> None:
+    scope = get_scope("GET", ADMIN_LOGGING_PATH)
+    send_channel = ASGIFakeSend()
+
+    await dav_app(scope, BodyReceive(b""), send_channel)
+
+    headers = dict(send_channel.headers)
+    assert send_channel.status == 403
+    assert headers[CSP_HEADER] == CSP_VALUE
+    assert headers[NOSNIFF_HEADER] == NOSNIFF_VALUE
+
+
+async def test_missing_credentials_401_has_no_admin_security_headers(
+    dav_app: DAVApp,
+) -> None:
+    scope = create_asgiref_http_scope_object(
+        method="GET",
+        path=ADMIN_LOGGING_PATH,
+        headers={"user-agent": CLIENT_UA_FIREFOX},
+    )
+    send_channel = ASGIFakeSend()
+
+    await dav_app(scope, BodyReceive(b""), send_channel)
+
+    headers = dict(send_channel.headers)
+    assert send_channel.status == 401
+    assert b"www-authenticate" in headers
+    assert CSP_HEADER not in headers
+    assert NOSNIFF_HEADER not in headers
 
 
 async def test_handle_distribute_provider_init_failed_system_exit(
