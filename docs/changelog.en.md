@@ -2,6 +2,10 @@
 
 ## Next
 
+- Release:
+    - fix(release): bundle templates in standalone PyInstaller build
+        - Update PyInstaller datas and documentation from the removed asgi_webdav/static path to asgi_webdav/templates
+
 ## 2.4.0 - 20261221
 
 - Breaking change:

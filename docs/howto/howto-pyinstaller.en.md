@@ -34,9 +34,9 @@ wrong for this project:
 
 - `upx=False`: UPX breaks the code signature on macOS and causes antivirus
   false positives on Windows.
-- `datas=[('asgi_webdav/static', 'asgi_webdav/static')]`: the `/_/static`
-  route is served from `Path(__file__).parent/static` in
-  `asgi_webdav/server.py`, so the directory must be bundled.
+- `datas=[('asgi_webdav/templates', 'asgi_webdav/templates')]`: templates and
+  `/_/static` assets are loaded from `Path(__file__).parent/templates` in
+  `asgi_webdav/template.py`, so the directory must be bundled.
 
 ## Run It
 

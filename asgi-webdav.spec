@@ -4,15 +4,15 @@
 # Keep these manual fixes after regenerating:
 # - upx=False (avoids broken code signature on macOS and antivirus false
 #   positives on Windows)
-# - datas bundles asgi_webdav/static, served via Path(__file__).parent/static
-#   in asgi_webdav/server.py
+# - datas bundles asgi_webdav/templates, loaded via Path(__file__).parent/templates
+#   in asgi_webdav/template.py
 
 
 a = Analysis(
     ['standalone.py'],
     pathex=[],
     binaries=[],
-    datas=[('asgi_webdav/static', 'asgi_webdav/static')],
+    datas=[('asgi_webdav/templates', 'asgi_webdav/templates')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
