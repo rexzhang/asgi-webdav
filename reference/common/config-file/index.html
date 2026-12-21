@@ -61,17 +61,17 @@
     
       <link rel="stylesheet" href="../../../assets/document_dates/fonts/material-icons.css">
     
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/backdrop.css">
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/tippy.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/shift-away.css">
-    
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/light.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/tippy/material.css">
     
-      <link rel="stylesheet" href="../../../assets/document_dates/tippy/tippy.css">
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/scale.css">
+    
+      <link rel="stylesheet" href="../../../assets/document_dates/tippy/backdrop.css">
     
       <link rel="stylesheet" href="../../../assets/document_dates/core/core.css">
     
@@ -2668,7 +2668,7 @@
                   
 
 <h1 id="config-file">Config File<a class="headerlink" href="#config-file" title="Permanent link">&para;</a></h1>
-<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-20'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-20T08:09:31+00:00'>2026-12-20</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
+<div class='document-dates-plugin-wrapper document-dates-top'><div class='document-dates-plugin' locale=''><div class='dd-left'><span class='dd-item' data-tippy-content data-tippy-raw='2026-06-22'><span class='material-icons' data-icon='doc_created'></span><time datetime='2026-06-22T08:32:37+00:00'>2026-06-22</time></span><span class='dd-item' data-tippy-content data-tippy-raw='2026-12-21'><span class='material-icons' data-icon='doc_updated'></span><time datetime='2026-12-21T08:28:39+00:00'>2026-12-21</time></span></div><div class='dd-right'><span class='material-icons' data-icon='doc_authors'></span><div class='author-group'><div class='avatar-wrapper' data-name='Rex Zhang' data-tippy-content data-tippy-raw='<a href="mailto:rex.zhang@gmail.com">Rex Zhang</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='rex.zhang@gmail.com' /></div><div class='avatar-wrapper' data-name='SilviaSWR' data-tippy-content data-tippy-raw='<a href="mailto:171495361+SilviaSWR@users.noreply.github.com">SilviaSWR</a>'><span class='avatar-text'></span><img class='avatar' data-src='' data-email='171495361+SilviaSWR@users.noreply.github.com' /></div></div></div></div></div>
 
 <h2 id="webdavtoml-file"><code>webdav.toml</code> file<a class="headerlink" href="#webdavtoml-file" title="Permanent link">&para;</a></h2>
 <h3 id="convert-json-to-toml">Convert <code>.json</code> to <code>.toml</code><a class="headerlink" href="#convert-json-to-toml" title="Permanent link">&para;</a></h3>
@@ -3044,6 +3044,10 @@ release, place the server version in an optional <code>VERSION</code> file at th
 HTML autoescaping is enabled and missing variables
 raise an error. User-controlled values are passed to templates raw and escaped by
 Jinja2.</p>
+<p>Admin pages are served with <code>Content-Security-Policy: default-src 'none'; sandbox</code>
+and <code>X-Content-Type-Options: nosniff</code>. Custom admin templates must not rely on
+inline scripts, inline styles, forms, or external resources because the policy
+blocks them.</p>
 <p>Static files such as <code>styles.css</code> are served from disk by the static middleware
 and are never parsed by Jinja2; startup validation only checks <code>*.html</code>
 templates.</p>
@@ -3263,6 +3267,7 @@ templates.</p>
 <ul>
 <li>When <code>enable</code> is <code>true</code>, the <code>disable_rule</code> is valid</li>
 <li>When <code>enable</code> is <code>false</code>, the <code>enable_rule</code> is valid</li>
+<li>The same policy controls both the 401 challenge selection and whether <code>Authorization: Digest</code> credentials are verified; disabled Digest requests are rejected</li>
 </ul>
 <h2 id="for-url-mapping">for URL Mapping<a class="headerlink" href="#for-url-mapping" title="Permanent link">&para;</a></h2>
 <h3 id="provider-object"><code>Provider</code> Object<a class="headerlink" href="#provider-object" title="Permanent link">&para;</a></h3>
