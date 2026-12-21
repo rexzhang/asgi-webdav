@@ -185,6 +185,22 @@ async def test_hide_resolve_rule_cache_and_debug_logging(
         assert DAVHideFileInDir.is_match_file_name(r".*\.hide$", "other.hide")
 
 
+def test_hide_debug_logging_when_logger_enabled(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    hide_logger = logging.getLogger("asgi_webdav.response.hide")
+    original_level = hide_logger.level
+    hide_logger.setLevel(logging.DEBUG)
+    try:
+        with caplog.at_level(logging.DEBUG, logger=hide_logger.name):
+            assert DAVHideFileInDir.is_match_file_name(r".*\.hide$", "file.hide")
+    finally:
+        hide_logger.setLevel(original_level)
+
+    assert "Rule:.*\\.hide$" in caplog.text
+    assert "hide it" in caplog.text
+
+
 @pytest.mark.asyncio
 async def test_hide_rules_precompile_ua_and_file_patterns(
     monkeypatch: pytest.MonkeyPatch,

@@ -60,6 +60,8 @@ def test_defalut_config() -> None:
 
     assert config.logging.enable is True
     assert config.logging.level == LoggingLevel.INFO
+    assert config.logging.access_log is True
+    assert config.logging.admin_log is False
     assert config.compression.content_minimum_length == (
         DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH
     )
@@ -71,6 +73,15 @@ def test_defalut_config() -> None:
     )
     assert config.dav_lock.timeout_max == DAVLockTimeoutMaxValue
     assert config.dav_lock.request_ifs_strict is False
+
+
+def test_logging_config_flags_from_dict() -> None:
+    config = generate_config_from_dict(
+        {"logging": {"access_log": False, "admin_log": True}}
+    )
+
+    assert config.logging.access_log is False
+    assert config.logging.admin_log is True
 
 
 def test_generate_config_from_dict() -> None:

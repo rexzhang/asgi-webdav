@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -123,12 +124,9 @@ class DAVHideFileInDir:
     def is_match_file_name(rule: str | re.Pattern[str], file_name: str) -> bool:
         pattern = _compile_rule(rule) if isinstance(rule, str) else rule
         matched = pattern.match(file_name) is not None
-        logger.debug(
-            "Rule:%s, File:%s, %s",
-            pattern.pattern,
-            file_name,
-            "hide it" if matched else "show it",
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            action = "hide it" if matched else "show it"
+            logger.debug(f"Rule:{pattern.pattern}, File:{file_name}, {action}")
         return matched
 
     async def is_match_hide_file_in_dir(self, ua: str, file_name: str) -> bool:

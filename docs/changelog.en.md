@@ -5,6 +5,12 @@
 - Release:
     - fix(release): bundle templates in standalone PyInstaller build
         - Update PyInstaller datas and documentation from the removed asgi_webdav/static path to asgi_webdav/templates
+- Logging:
+    - refactor(logging): redesign logging setup, close uvicorn info logs
+        - Rename asgi_webdav/log.py to asgi_webdav/logging.py with explicit configure_logging, clean formatter, and lazy admin log capture
+        - Close uvicorn INFO and below logs, honor logging.enable=false, and add logging.admin_log (default false)
+    - perf(logging): trim per-request logging overhead
+        - Honor logging.access_log, avoid duplicate admin formatting, and remove eager debug log work
 
 ## 2.4.0 - 20261221
 

@@ -5,6 +5,7 @@ import copy
 import hashlib
 import heapq
 import hmac
+import logging
 import re
 import threading
 import time
@@ -567,7 +568,8 @@ class HTTPDigestAuth(HTTPAuthAbc):
             else:
                 data[name] = token
 
-        logger.debug(f"Digest string param names:{sorted(data)}")
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(f"Digest string param names:{sorted(data)}")
         return data
 
     @staticmethod

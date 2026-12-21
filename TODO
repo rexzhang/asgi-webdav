@@ -7,7 +7,7 @@ working:
         - 保存对 JSON 格式的支持
         - TOML 作为配置文件的第一格式
         ☐ 梳理 Config 对象的使用(目的:清理代码) @wip
-            ☐ 清理无效配置项 logging.access_log: 从未被消费, uvicorn 的 access_log 另行硬编码 (asgi_webdav/config.py:161, asgi_webdav/server.py:213)
+            ✔ 清理无效配置项 logging.access_log: 从未被消费, uvicorn 的 access_log 另行硬编码 (asgi_webdav/config.py:161, asgi_webdav/server.py:213) @done(26-12-21 22:20)
         ☐ 通过配置文件实现 dev 模式的切换
         ☐ 更新文档 @wip
         ☐ 使用 TOML 方便添加注释的特性, 增加各种使用场景配置范例 @long-term

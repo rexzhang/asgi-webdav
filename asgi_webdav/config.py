@@ -197,7 +197,8 @@ class Logging:
     level: LoggingLevel = LoggingLevel.INFO
     display_datetime: bool = True
     use_colors: bool = True
-    access_log: bool = True  # TODO Impl
+    access_log: bool = True
+    admin_log: bool = False
 
 
 @dataclass

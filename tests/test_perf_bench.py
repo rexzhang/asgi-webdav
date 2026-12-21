@@ -267,6 +267,18 @@ def test_perf_cpu_worker_count_rule() -> None:
     ) == perf_compression_worker_count(4)
 
 
+def test_config_gen_logging_variants() -> None:
+    base = build_config_dict("base", cpu_count=5)
+    noaccess = build_config_dict("noaccess", cpu_count=5)
+    quiet = build_config_dict("quiet", cpu_count=5)
+
+    assert base["logging"]["access_log"] is True
+    assert noaccess["logging"]["access_log"] is False
+    assert quiet["logging"]["level"] == "CRITICAL"
+    assert "access_log = true" in config_to_toml(base)
+    assert "access_log = false" in config_to_toml(noaccess)
+
+
 def test_config_gen_worker_count_default_and_toml_roundtrip() -> None:
     default = build_config_dict("base", cpu_count=5)
     assert default["compression"]["worker_count"] == CPU_DEFAULT_WORKER_COUNT

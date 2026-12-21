@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sys
 from dataclasses import dataclass
 from logging import getLogger
@@ -176,7 +177,8 @@ def serve(args: ServeArgs) -> None:
 
     aep = convert_serve_args_to_aep(args)
     uvicorn_kwargs = convert_aep_to_uvicorn_kwargs(aep)
-    logger.debug(f"uvicorn's kwargs:{uvicorn_kwargs}")
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(f"uvicorn's kwargs:{uvicorn_kwargs}")
 
     uvicorn.run(**uvicorn_kwargs)
 

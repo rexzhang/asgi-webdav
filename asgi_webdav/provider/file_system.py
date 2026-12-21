@@ -1076,11 +1076,11 @@ class FileSystemProvider(DAVProvider):
             await aiofiles.os.mkdir(fs_path)
 
         except FileExistsError:
-            logger.debug(f"directory already exists: {fs_path}")
+            logger.warning(f"directory already exists: {fs_path}")
             return 405
 
         except FileNotFoundError:
-            logger.debug(f"miss parent path: {fs_path.parent}")
+            logger.warning(f"miss parent path: {fs_path.parent}")
             return 409
 
         return 201

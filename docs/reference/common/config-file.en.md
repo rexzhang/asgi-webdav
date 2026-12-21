@@ -473,7 +473,7 @@ Values greater than 1 allow different responses to be compressed in parallel, bu
 ### `logging` Object
 
 - Introduced in 1.4
-- Last updated in 1.4
+- Last updated in 2.4.x
 
 | Key              | Value Type | Default Value |
 | ---------------- | ---------- | ------------- |
@@ -481,3 +481,10 @@ Values greater than 1 allow different responses to be compressed in parallel, bu
 | level            | str        | `"INFO"`      |
 | display_datetime | bool       | `true`        |
 | use_colors       | bool       | `true`        |
+| access_log       | bool       | `true`        |
+| admin_log        | bool       | `false`       |
+
+- `enable=false` disables application and uvicorn logging after configuration is loaded.
+- `level` controls application log level; uvicorn logs are always limited to `WARNING` and above, so uvicorn `INFO` and below are closed even when the application level is `DEBUG` or `INFO`.
+- `access_log=false` disables the per-request application access log; uvicorn access logging is always disabled.
+- `admin_log=true` captures recent application logs (up to 100 entries) for the `/_/admin/logging` page; it is off by default.

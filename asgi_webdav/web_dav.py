@@ -209,7 +209,7 @@ class WebDAV:
             try:
                 request.lock_ifs
             except DAVRequestParseError as exc:
-                logger.debug(f"invalid If header: {exc}")
+                logger.warning(f"invalid If header: {exc}")
                 return DAVResponse(400, content=str(exc).encode())
         logger.debug(request)
 

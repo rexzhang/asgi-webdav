@@ -14,6 +14,7 @@ import asgi_webdav
 from asgi_webdav.config import Config, generate_config_from_dict
 from asgi_webdav.constants import AppEntryParameters, DevMode
 from asgi_webdav.exceptions import DAVExceptionProviderInitFailed
+from asgi_webdav.logging import configure_logging
 from asgi_webdav.middleware.cors import ASGIMiddlewareCORS
 from asgi_webdav.response import CompressionLifespanWrapper, DAVResponse
 from asgi_webdav.runtime import RUNTIME_LOG_PREFIX
@@ -21,7 +22,7 @@ from asgi_webdav.server import DAVApp, convert_aep_to_uvicorn_kwargs, get_asgi_a
 from asgi_webdav.template import _BUNDLED_TEMPLATES_DIR
 
 from .kits.asgi import ASGIFakeSend, create_asgiref_http_scope_object, fake_send
-from .kits.common import CLIENT_UA_FIREFOX
+from .kits.common import CLIENT_UA_FIREFOX, MANAGED_LOGGER_NAMES
 
 USERNAME = "username"
 PASSWORD = "password"
@@ -42,6 +43,7 @@ AUTHORIZATION_HEADERS = {
 
 ADMIN_LOGGING_PATH = "/_/admin/logging"
 ADMIN_ROOT_PATH = "/_"
+ADMIN_LOG_MESSAGE = "admin-page-log-message"
 XSS_PAYLOAD = "<img src=x onerror=window.__logxss=1>"
 XSS_ESCAPED_PAYLOAD = "&lt;img src=x onerror=window.__logxss=1&gt;"
 CONTENT_TYPE_HEADER = b"content-type"
@@ -204,7 +206,9 @@ async def test_admin_logging_page_escapes_log_messages(admin_dav_app: DAVApp) ->
     scope = get_scope("GET", ADMIN_LOGGING_PATH)
     send_channel = ASGIFakeSend()
 
-    with patch("asgi_webdav.web_page.get_log_messages", return_value=[XSS_PAYLOAD]):
+    with patch(
+        "asgi_webdav.web_page.get_recent_log_messages", return_value=[XSS_PAYLOAD]
+    ):
         await admin_dav_app(scope, BodyReceive(b""), send_channel)
 
     body = b"".join(send_channel.bodys).decode("utf-8")
@@ -222,6 +226,97 @@ async def test_admin_logging_page_requires_admin(dav_app: DAVApp) -> None:
     assert send_channel.status == 403
     assert headers[CSP_HEADER] == CSP_VALUE
     assert headers[NOSNIFF_HEADER] == NOSNIFF_VALUE
+
+
+async def test_admin_logging_page_empty_when_admin_log_disabled(
+    restore_managed_logging: None,
+) -> None:
+    config = generate_config_from_dict(ADMIN_CONFIG_OBJECT)
+    configure_logging(config)
+    app = DAVApp(config)
+    logging.getLogger("asgi_webdav").info(ADMIN_LOG_MESSAGE)
+    scope = get_scope("GET", ADMIN_LOGGING_PATH)
+    send_channel = ASGIFakeSend()
+
+    await app(scope, BodyReceive(b""), send_channel)
+
+    body = b"".join(send_channel.bodys).decode("utf-8")
+    assert send_channel.status == 200
+    assert ADMIN_LOG_MESSAGE not in body
+
+
+async def test_admin_logging_page_shows_captured_logs_when_admin_log_enabled(
+    restore_managed_logging: None,
+) -> None:
+    config = generate_config_from_dict(
+        ADMIN_CONFIG_OBJECT | {"logging": {"admin_log": True}}
+    )
+    configure_logging(config)
+    app = DAVApp(config)
+    logging.getLogger("asgi_webdav").info(ADMIN_LOG_MESSAGE)
+    scope = get_scope("GET", ADMIN_LOGGING_PATH)
+    send_channel = ASGIFakeSend()
+
+    await app(scope, BodyReceive(b""), send_channel)
+
+    body = b"".join(send_channel.bodys).decode("utf-8")
+    assert send_channel.status == 200
+    assert ADMIN_LOG_MESSAGE in body
+
+
+async def test_access_log_enabled_by_default() -> None:
+    app = DAVApp(generate_config_from_dict(CONFIG_OBJECT))
+    scope = get_scope("OPTIONS", "/")
+
+    with patch("asgi_webdav.server.logger.info") as log_info:
+        await app(scope, BodyReceive(b""), ASGIFakeSend())
+
+    assert log_info.called
+
+
+@pytest.mark.parametrize(
+    "logging_config",
+    [
+        {"access_log": False},
+        {"enable": False, "access_log": True},
+    ],
+)
+async def test_access_log_disabled(logging_config: dict[str, Any]) -> None:
+    app = DAVApp(generate_config_from_dict(CONFIG_OBJECT | {"logging": logging_config}))
+    scope = get_scope("OPTIONS", "/")
+
+    with patch("asgi_webdav.server.logger.info") as log_info:
+        await app(scope, BodyReceive(b""), ASGIFakeSend())
+
+    assert not log_info.called
+
+
+def test_get_asgi_app_logging_enable_false(
+    clean_env: None, restore_managed_logging: None
+) -> None:
+    app = get_asgi_app(
+        AppEntryParameters(),
+        config_obj=CONFIG_OBJECT | {"logging": {"enable": False}},
+    )
+
+    assert isinstance(app, CompressionLifespanWrapper)
+    for name in MANAGED_LOGGER_NAMES:
+        logger = logging.getLogger(name)
+        assert logger.level == logging.CRITICAL + 1
+        assert logger.handlers == []
+
+
+def test_get_asgi_app_logging_debug(
+    clean_env: None, restore_managed_logging: None
+) -> None:
+    with patch("asgi_webdav.server.logger.debug") as debug:
+        get_asgi_app(
+            AppEntryParameters(),
+            config_obj=CONFIG_OBJECT | {"logging": {"level": "DEBUG"}},
+        )
+
+    assert logging.getLogger("asgi_webdav").level == logging.DEBUG
+    assert debug.called
 
 
 async def test_missing_credentials_401_has_no_admin_security_headers(

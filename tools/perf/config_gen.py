@@ -35,7 +35,7 @@ BASIC_PASSWORD = "password"
 DIGEST_USERNAME = "username-digest"
 DIGEST_PASSWORD = "password"
 
-VARIANTS: tuple[str, ...] = ("base", "quiet", "nocompress")
+VARIANTS: tuple[str, ...] = ("base", "quiet", "noaccess", "nocompress")
 PERF_COMPRESSION_WORKER_COUNT_CAP = 4
 
 
@@ -126,7 +126,7 @@ def build_config_dict(
     compression_options: CompressionOptions | None = None,
     cpu_count: int | None = None,
 ) -> dict[str, Any]:
-    """Build the benchmark server config dict (base/quiet/nocompress).
+    """Build the benchmark server config dict (base/quiet/noaccess/nocompress).
 
     The fs provider is writable (put/copy workloads need it) — unlike
     examples/config/litmus.toml which is read_only.
@@ -168,6 +168,7 @@ def build_config_dict(
         "logging": {
             "enable": True,
             "level": "CRITICAL" if variant == "quiet" else "INFO",
+            "access_log": variant != "noaccess",
         },
         "compression": {
             "enable": variant != "nocompress",
@@ -217,7 +218,12 @@ def config_to_toml(config: dict[str, Any]) -> str:
 
     logging_section = config.get("logging", {})
     if logging_section:
-        lines += ["[logging]", f'level = "{logging_section["level"]}"', ""]
+        lines += [
+            "[logging]",
+            f'level = "{logging_section["level"]}"',
+            f'access_log = {str(logging_section["access_log"]).lower()}',
+            "",
+        ]
 
     compression = config.get("compression", {})
     if compression:

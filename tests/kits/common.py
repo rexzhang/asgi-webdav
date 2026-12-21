@@ -15,6 +15,13 @@ CLIENT_UA_WINDOWS_EXPLORER = "Microsoft-WebDAV-MiniRedir/10.0.19043"
 
 PROJECT_ROOT_PATH = Path(__file__).parent.parent.parent
 
+MANAGED_LOGGER_NAMES = (
+    "asgi_webdav",
+    "uvicorn",
+    "uvicorn.error",
+    "uvicorn.access",
+)
+
 
 def get_bytes(length: int = DEFAULT_COMPRESSION_CONTENT_MINIMUM_LENGTH) -> bytes:
     return b"b0" * length

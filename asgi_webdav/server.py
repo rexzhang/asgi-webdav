@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import logging.config
+import logging
 import pathlib
 import sys
 from logging import getLogger
@@ -27,7 +27,7 @@ from asgi_webdav.config import (
 from asgi_webdav.constants import AppEntryParameters, DAVMethod, DevMode
 from asgi_webdav.exceptions import DAVExceptionProviderInitFailed
 from asgi_webdav.helpers import is_browser_user_agent
-from asgi_webdav.log import get_dav_logging_config
+from asgi_webdav.logging import configure_logging
 from asgi_webdav.middleware.cors import ASGIMiddlewareCORS
 from asgi_webdav.request import DAVRequest
 from asgi_webdav.response import (
@@ -101,6 +101,7 @@ class DAVApp:
 
         self.web_page = WebPage(template_loader)
         self.config = config
+        self._access_log_enabled = config.logging.enable and config.logging.access_log
 
     async def __call__(
         self, scope: HTTPScope, receive: ASGIReceiveCallable, send: ASGISendCallable
@@ -118,31 +119,27 @@ class DAVApp:
         except BaseException:
             await response.aclose()
             raise
-        if request.method in {DAVMethod.COPY, DAVMethod.MOVE}:
-            logger.info(
-                "%s - %s %s %s - %s - %d - %s - %s",
-                request.client_ip_address,
-                request.method.value,
-                request.path,
-                request.dst_path,
-                request.authorization_method,  # Basic/Digest/[TODO:]Anonymous
-                response.status,
-                response.matched_sender_name.name,
-                request.client_user_agent,
-            )
-        else:
-            logger.info(
-                "%s - %s %s - %s - %d - %s - %s",
-                request.client_ip_address,
-                request.method.value,
-                request.path,
-                request.authorization_method,
-                response.status,
-                response.matched_sender_name.name,
-                request.client_user_agent,
-            )
-        logger.debug(request.headers)
-        logger.debug("response header:%s", response.headers)
+
+        if self._access_log_enabled:
+            if request.method in {DAVMethod.COPY, DAVMethod.MOVE}:
+                logger.info(
+                    f"{request.client_ip_address} - {request.method.value} "
+                    f"{request.path} {request.dst_path} - "
+                    f"{request.authorization_method} - {response.status} - "
+                    f"{response.matched_sender_name.name} - "
+                    f"{request.client_user_agent}"
+                )
+            else:
+                logger.info(
+                    f"{request.client_ip_address} - {request.method.value} "
+                    f"{request.path} - {request.authorization_method} - "
+                    f"{response.status} - {response.matched_sender_name.name} - "
+                    f"{request.client_user_agent}"
+                )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(request.headers)
+            logger.debug(f"response header:{response.headers}")
+
         await sender.send(request)
 
     async def handle(
@@ -192,7 +189,7 @@ def get_asgi_app(
     aep: AppEntryParameters, config_obj: dict[str, Any] | None = None
 ) -> CompressionLifespanWrapper:
     """create ASGI app"""
-    logging.config.dictConfig(get_dav_logging_config(config=get_global_config()))
+    configure_logging(get_global_config())
 
     # init config
     config: Config | None = None
@@ -213,8 +210,8 @@ def get_asgi_app(
     reinit_global_config(config)
 
     # init logging
-    if config.logging.enable:
-        logging.config.dictConfig(get_dav_logging_config(config=config))
+    configure_logging(config)
+    if logger.isEnabledFor(logging.DEBUG):
         logger.debug(config.to_json())
 
     # create ASGI app

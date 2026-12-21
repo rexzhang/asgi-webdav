@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from asgi_webdav.log import get_log_messages
+from asgi_webdav.logging import get_recent_log_messages
 from asgi_webdav.request import DAVRequest
 from asgi_webdav.template import TemplateLoader
 
@@ -39,6 +39,6 @@ class WebPage:
 
     async def get_logging_page(self) -> tuple[int, str]:
         data = self._template_loader.get_template("admin", "logging.html").render(
-            messages=get_log_messages()
+            messages=get_recent_log_messages()
         )
         return 200, data

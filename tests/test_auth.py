@@ -1,3 +1,4 @@
+import builtins
 import hashlib
 import logging
 import re
@@ -1065,9 +1066,31 @@ def test_http_digest_auth_parser_debug_log_redacts_values(
         )
 
     assert data["response"] == "secret-response"
+    assert f"Digest string param names:{sorted(data)}" in caplog.text
     assert "secret-response" not in caplog.text
     assert "secret-nonce" not in caplog.text
     assert "secret-cnonce" not in caplog.text
+
+
+def test_http_digest_auth_parser_debug_log_skips_sort_when_disabled(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[object, ...]] = []
+
+    def fail_sorted(*args: object, **kwargs: object) -> list[object]:
+        calls.append(args)
+        raise AssertionError("sorted() should not be called when DEBUG is disabled")
+
+    monkeypatch.setattr(builtins, "sorted", fail_sorted)
+    with caplog.at_level(logging.INFO, logger=auth_module.__name__):
+        data = HTTPDigestAuth.authorization_str_parser_to_data(
+            'username="u", nonce="secret-nonce", response="secret-response"'
+        )
+
+    assert data["response"] == "secret-response"
+    assert calls == []
+    assert "Digest string param names" not in caplog.text
 
 
 def test_http_digest_nonce_validation(monkeypatch: pytest.MonkeyPatch) -> None:
