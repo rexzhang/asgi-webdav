@@ -3,8 +3,15 @@ from __future__ import annotations
 import binascii
 import copy
 import hashlib
+import heapq
+import hmac
 import re
+import threading
+import time
 from base64 import b64decode
+from collections import OrderedDict
+from dataclasses import dataclass
+from enum import Enum
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import parse_qs
@@ -124,7 +131,6 @@ class DAVPassword:
         # check password type
         self.type = DAVPasswordType(m.group("type").upper())
         if self.type == DAVPasswordType.INVALID:
-            self.type = DAVPasswordType.INVALID
             self.message = "Invalid password, cannot match password type"
             return
 
@@ -133,10 +139,6 @@ class DAVPassword:
         if len(self.data) != self.type.split_count:
             self.type = DAVPasswordType.INVALID
             self.message = "Invalid password, cannot match password type"
-
-            logger.error(
-                f"password({self.password}) format error, please check config!"
-            )
             return
 
         return
@@ -159,7 +161,7 @@ class DAVPassword:
         except ValueError as e:
             return False, str(e)
 
-        if hash_str == self.data[3]:
+        if _constant_time_equal(hash_str, self.data[3]):
             return True, None
 
         return False, None
@@ -251,7 +253,8 @@ class DAVPassword:
         password string format: "<digest>:{realm}:{HA1}"
         HA1: hashlib.new("md5", b"{username}:{realm}:{password}").hexdigest()
         """
-        if self.data[2] == _md5(":".join([username, self.data[1], password])):
+        expected = _md5(":".join([username, self.data[1], password]))
+        if _constant_time_equal(self.data[2], expected):
             return True, None
 
         return False, None
@@ -322,7 +325,7 @@ class HTTPBasicAuth(HTTPAuthAbc):
 
         match pw_obj.type:
             case DAVPasswordType.RAW:
-                if password == user.password:
+                if _constant_time_equal(password, user.password):
                     return True
 
                 valid, message = False, None
@@ -365,6 +368,29 @@ DIGEST_AUTHORIZATION_REQUIRED_PARAMS = {
     "response",
 }
 
+DIGEST_NONCE_TTL_SECONDS = 300
+DIGEST_REPLAY_CACHE_MAX_ENTRIES = 10_000
+
+
+class DigestNonceStatus(Enum):
+    VALID = "valid"
+    STALE = "stale"
+    INVALID = "invalid"
+
+
+@dataclass(frozen=True, slots=True)
+class _ReplayCacheEntry:
+    expiry: int
+    nc: int
+
+
+def _constant_time_equal(left: str, right: str) -> bool:
+    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+
+
+def _now() -> int:
+    return int(time.time())
+
 
 class HTTPDigestAuth(HTTPAuthAbc):
     # https://datatracker.ietf.org/doc/html/rfc7616#section-3.5
@@ -388,7 +414,7 @@ class HTTPDigestAuth(HTTPAuthAbc):
     # sends these parameters with quotes—this is not known to cause any problems with
     # other server implementations.
 
-    def __init__(self, realm: str, secret: str | None = None):
+    def __init__(self, realm: str, secret: str | None = None) -> None:
         super().__init__(realm=realm)
 
         if secret is None:
@@ -397,33 +423,38 @@ class HTTPDigestAuth(HTTPAuthAbc):
             self.secret = secret
 
         self.opaque = uuid4().hex.upper()
+        self._replay_cache: OrderedDict[tuple[str, str], _ReplayCacheEntry] = (
+            OrderedDict()
+        )
+        self._replay_expiry_heap: list[tuple[int, tuple[str, str]]] = []
+        self._replay_lock = threading.Lock()
 
     @staticmethod
     def is_credential(auth_header_type: bytes) -> bool:
         return auth_header_type.lower() == b"digest"
 
-    def make_auth_challenge_string(self) -> bytes:
+    def make_auth_challenge_string(self, stale: bool = False) -> bytes:
         # RFC 7616 3.3: realm/qop/nonce/opaque are quoted-string;
         # algorithm and stale are unquoted tokens
+        stale_value = "true" if stale else "false"
         return (
             f"Digest realm={_quote_param(self.realm)}, "
             f'qop="auth", '
             f"nonce={_quote_param(self.nonce)}, "
             f"opaque={_quote_param(self.opaque)}, "
             f"algorithm=MD5, "
-            f"stale=false"
+            f"stale={stale_value}"
         ).encode()
 
     def make_response_authentication_info_string(
         self,
-        request: DAVRequest,
-        user: DAVUser,
+        ha1: str,
         digest_auth_data: dict[str, str],
+        request_uri: str,
     ) -> bytes:
         # RFC 7616 3.5: rspauth/cnonce MUST be quoted; qop/nc MUST NOT be quoted
-        ha1 = self.build_ha1_digest(user)
         # response-auth HA2 uses an empty method (RFC 7616 3.5.2)
-        ha2 = self.build_ha2_digest(method=None, uri=digest_auth_data.get("uri", ""))
+        ha2 = self.build_ha2_digest(method=None, uri=request_uri)
 
         nonce = digest_auth_data.get("nonce", "")
         qop = digest_auth_data.get("qop", "")
@@ -442,9 +473,83 @@ class HTTPDigestAuth(HTTPAuthAbc):
         rspauth = self.build_md5_digest([ha1, nonce, ha2])
         return f"rspauth={_quote_param(rspauth)}".encode()
 
+    def _sign_nonce_payload(self, payload: str) -> str:
+        return hmac.new(
+            self.secret.encode("utf-8"),
+            f"{self.realm}:{payload}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+
+    def _build_nonce(self) -> str:
+        payload = f"{_now()}:{uuid4().hex}"
+        return f"{payload}:{self._sign_nonce_payload(payload)}"
+
     @property
     def nonce(self) -> str:
-        return _md5(f"{uuid4().hex}{self.secret}")
+        return self._build_nonce()
+
+    def validate_nonce(self, nonce: str) -> tuple[DigestNonceStatus, int]:
+        parts = nonce.split(":")
+        if len(parts) != 3:
+            return DigestNonceStatus.INVALID, 0
+
+        timestamp_text, random_text, signature = parts
+        if (
+            re.fullmatch(r"[0-9]{1,20}", timestamp_text) is None
+            or re.fullmatch(r"[0-9a-f]{32}", random_text) is None
+            or re.fullmatch(r"[0-9a-f]{64}", signature) is None
+        ):
+            return DigestNonceStatus.INVALID, 0
+
+        payload = f"{timestamp_text}:{random_text}"
+        if not _constant_time_equal(signature, self._sign_nonce_payload(payload)):
+            return DigestNonceStatus.INVALID, 0
+
+        timestamp = int(timestamp_text)
+        now = _now()
+        if timestamp > now:
+            return DigestNonceStatus.INVALID, 0
+
+        expiry = timestamp + DIGEST_NONCE_TTL_SECONDS
+        if now > expiry:
+            return DigestNonceStatus.STALE, expiry
+        return DigestNonceStatus.VALID, expiry
+
+    def record_nonce_nc(
+        self,
+        username: str,
+        nonce: str,
+        nc: int,
+        expiry: int,
+        now: int,
+    ) -> bool:
+        with self._replay_lock:
+            cache = self._replay_cache
+            expiry_heap = self._replay_expiry_heap
+            while expiry_heap and expiry_heap[0][0] < now:
+                entry_expiry, entry_key = heapq.heappop(expiry_heap)
+                entry = cache.get(entry_key)
+                if entry is not None and entry.expiry == entry_expiry:
+                    del cache[entry_key]
+
+            key = (username, nonce)
+            existing = cache.get(key)
+            if existing is not None and nc <= existing.nc:
+                return False
+
+            cache[key] = _ReplayCacheEntry(expiry=expiry, nc=nc)
+            heapq.heappush(expiry_heap, (expiry, key))
+
+            max_entries = DIGEST_REPLAY_CACHE_MAX_ENTRIES
+            while len(cache) > max_entries:
+                cache.popitem(last=False)
+            if len(expiry_heap) > max_entries * 2:
+                expiry_heap[:] = [
+                    (entry.expiry, existing_key)
+                    for existing_key, entry in cache.items()
+                ]
+                heapq.heapify(expiry_heap)
+            return True
 
     @staticmethod
     def authorization_str_parser_to_data(authorization: str) -> dict[str, str]:
@@ -462,14 +567,14 @@ class HTTPDigestAuth(HTTPAuthAbc):
             else:
                 data[name] = token
 
-        logger.debug(f"Digest string data:{data}")
+        logger.debug(f"Digest string param names:{sorted(data)}")
         return data
 
     @staticmethod
     def build_md5_digest(data: list[str]) -> str:
         return _md5(":".join(data))
 
-    def build_ha1_digest(self, user: DAVUser) -> str:
+    def build_ha1_digest(self, user: DAVUser) -> str | None:
         """
         HA1 = MD5(username:realm:password)
         """
@@ -484,8 +589,11 @@ class HTTPDigestAuth(HTTPAuthAbc):
             case _:
                 pass
 
-        logger.error(f"{pw_obj.message}, , username:{user.username}")
-        return ""
+        reason = pw_obj.message or (
+            f"password type {pw_obj.type} does not support HTTP Digest"
+        )
+        logger.error(f"{reason}, username:{user.username}")
+        return None
 
     def build_ha2_digest(self, method: DAVMethod | None, uri: str) -> str:
         """
@@ -498,13 +606,11 @@ class HTTPDigestAuth(HTTPAuthAbc):
     def build_request_digest(
         self,
         request: DAVRequest,
-        user: DAVUser,
+        ha1: str,
         digest_auth_data: dict[str, str],
+        request_uri: str,
     ) -> str:
-        ha1 = self.build_ha1_digest(user)
-        ha2 = self.build_ha2_digest(
-            method=request.method, uri=digest_auth_data.get("uri", "")
-        )
+        ha2 = self.build_ha2_digest(method=request.method, uri=request_uri)
 
         if digest_auth_data.get("qop") == "auth":
             # MD5(HA1:nonce:nonceCount:cnonce:qop:HA2)
@@ -578,6 +684,19 @@ class DAVAuth:
         )
         self.http_digest_auth = HTTPDigestAuth(realm=self.realm, secret=uuid4().hex)
 
+    def is_digest_auth_enabled(self, request: DAVRequest) -> bool:
+        config = self.config.http_digest_auth
+        if config.enable:
+            return not self._match_user_agent(
+                rule=config.disable_rule,
+                user_agent=request.client_user_agent,
+            )
+
+        return self._match_user_agent(
+            rule=config.enable_rule,
+            user_agent=request.client_user_agent,
+        )
+
     # async def pick_out_user(self, request: DAVRequest) -> tuple[DAVUser | None, str]:
     async def pick_out_user(self, request: DAVRequest) -> None | str:
         authorization_header = request.headers.get(b"authorization")
@@ -636,10 +755,18 @@ class DAVAuth:
 
         # HTTP Digest Auth
         if self.http_digest_auth.is_credential(auth_header_type):
+            if not self.is_digest_auth_enabled(request):
+                return "no permission"
+
             request.authorization_method = "Digest"
 
+            try:
+                authorization_text = auth_header_data.decode("utf-8")
+            except UnicodeDecodeError:
+                return "no permission"
+
             digest_auth_data = self.http_digest_auth.authorization_str_parser_to_data(
-                auth_header_data.decode("utf-8")
+                authorization_text
             )
 
             qop = digest_auth_data.get("qop", "")
@@ -657,31 +784,77 @@ class DAVAuth:
             if not required_params <= set(digest_auth_data.keys()):
                 return "no permission"
 
+            if digest_auth_data.get("realm", "") != self.http_digest_auth.realm:
+                return "no permission"
+
+            algorithm = digest_auth_data.get("algorithm")
+            if algorithm is not None and algorithm.upper() != "MD5":
+                return "no permission"
+
+            opaque = digest_auth_data.get("opaque")
+            if opaque is not None and opaque != self.http_digest_auth.opaque:
+                return "no permission"
+
+            request_uri = request.request_target_uri
+            if digest_auth_data.get("uri", "") != request_uri:
+                return "no permission"
+
+            nonce = digest_auth_data.get("nonce", "")
+            nonce_status, nonce_expiry = self.http_digest_auth.validate_nonce(nonce)
+            if nonce_status == DigestNonceStatus.INVALID:
+                return "no permission"
+
+            nc: int | None = None
+            if qop == "auth":
+                nc_text = digest_auth_data.get("nc", "")
+                if re.fullmatch(r"[0-9a-fA-F]{8}", nc_text) is None:
+                    return "no permission"
+
+                nc = int(nc_text, 16)
+                if nc <= 0:
+                    return "no permission"
+
             user = self.user_mapping.get(digest_auth_data.get("username", ""))
             if user is None:
                 return "no permission"
 
+            ha1 = self.http_digest_auth.build_ha1_digest(user)
+            if ha1 is None:
+                return "no permission"
+
             expected_request_digest = self.http_digest_auth.build_request_digest(
                 request=request,
-                user=user,
+                ha1=ha1,
                 digest_auth_data=digest_auth_data,
+                request_uri=request_uri,
             )
-            request_digest = digest_auth_data.get("response")
-            if expected_request_digest != request_digest:
-                logger.debug(
-                    f"expected_request_digest:{expected_request_digest},"
-                    f" but request_digest:{request_digest}"
-                )
+            request_digest = digest_auth_data.get("response", "")
+            if not _constant_time_equal(expected_request_digest, request_digest):
+                logger.debug("Digest response digest mismatch")
                 return "no permission"
+
+            if nonce_status == DigestNonceStatus.STALE:
+                request.authorization_stale = True
+                return "no permission"
+
+            if nc is not None:
+                if not self.http_digest_auth.record_nonce_nc(
+                    username=user.username,
+                    nonce=nonce,
+                    nc=nc,
+                    expiry=nonce_expiry,
+                    now=_now(),
+                ):
+                    return "no permission"
 
             # https://datatracker.ietf.org/doc/html/rfc2617#page-15
             # macOS 11.4 finder supported
             #   WebDAVFS/3.0.0 (03008000) Darwin/20.5.0 (x86_64)
             request.authorization_info = (
                 self.http_digest_auth.make_response_authentication_info_string(
-                    request=request,
-                    user=user,
+                    ha1=ha1,
                     digest_auth_data=digest_auth_data,
+                    request_uri=request_uri,
                 )
             )
 
@@ -691,26 +864,10 @@ class DAVAuth:
         return "Unknown authentication method"
 
     def create_response_401(self, request: DAVRequest, message: str) -> DAVResponse:
-        if self.config.http_digest_auth.enable:
-            if self._match_user_agent(
-                rule=self.config.http_digest_auth.disable_rule,
-                user_agent=request.client_user_agent,
-            ):
-                enable_digest = False
-            else:
-                enable_digest = True
-
-        else:
-            if self._match_user_agent(
-                rule=self.config.http_digest_auth.enable_rule,
-                user_agent=request.client_user_agent,
-            ):
-                enable_digest = True
-            else:
-                enable_digest = False
-
-        if enable_digest:
-            challenge_string = self.http_digest_auth.make_auth_challenge_string()
+        if self.is_digest_auth_enabled(request):
+            challenge_string = self.http_digest_auth.make_auth_challenge_string(
+                stale=request.authorization_stale
+            )
             logger.debug("response Digest auth challenge")
         else:
             challenge_string = self.http_basic_auth.make_auth_challenge_string()

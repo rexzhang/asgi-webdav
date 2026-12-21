@@ -337,6 +337,7 @@ More detail, please see howto.
 
 - When `enable` is `true`, the `disable_rule` is valid
 - When `enable` is `false`, the `enable_rule` is valid
+- The same policy controls both the 401 challenge selection and whether `Authorization: Digest` credentials are verified; disabled Digest requests are rejected
 
 ## for URL Mapping
 

@@ -190,3 +190,5 @@ Specify the user DN pattern, with a `username` substitution field. Example:
 | HTTP Digest Mode | Y               | Y                |
 | LDAP(v1)         | Y               | N                |
 | LDAP(v2)         | Y               | N                |
+
+HTTP Digest authentication rejects hashlib, LDAP, and malformed password entries because these types cannot produce a usable HA1; only Raw Mode and HTTP Digest Mode accounts can authenticate with HTTP Digest.

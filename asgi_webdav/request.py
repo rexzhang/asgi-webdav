@@ -607,6 +607,28 @@ class DAVRequest:
     def path(self) -> DAVPath:
         return self.src_path
 
+    @property
+    def request_target_uri(self) -> str:
+        """Request target for HTTP Digest URI binding.
+
+        Prefers scope["raw_path"] and falls back to percent-encoding
+        scope["path"]; a non-UTF-8 raw_path keeps its latin-1 byte mapping.
+        Appends the raw query string when present.
+        """
+        raw_path = self.scope.get("raw_path")
+        if raw_path:
+            try:
+                path = raw_path.decode("utf-8")
+            except UnicodeDecodeError:
+                path = raw_path.decode("latin-1")
+        else:
+            path = urllib.parse.quote(self.scope.get("path", ""), safe="/")
+
+        if self.query_string:
+            return f"{path}?{self.query_string}"
+
+        return path
+
     @cached_property
     def depth(self) -> DAVDepth:
         default = (
@@ -676,6 +698,7 @@ class DAVRequest:
     # session info - update in DAVAuth.pick_out_user()
     user: DAVUser = field(init=False)
     authorization_info: bytes = b""
+    authorization_stale: bool = False
     authorization_method: str = ""
 
     @property

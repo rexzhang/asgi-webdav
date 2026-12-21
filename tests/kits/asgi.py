@@ -125,6 +125,8 @@ def create_asgiref_http_scope_object(
     headers: (
         Sequence[tuple[bytes, bytes]] | dict[str, str] | dict[bytes, bytes] | None
     ) = None,
+    raw_path: bytes = b"",
+    query_string: bytes = b"",
 ) -> HTTPScope:
     converted: list[tuple[bytes, bytes]] = []
     if headers is None:
@@ -144,8 +146,8 @@ def create_asgiref_http_scope_object(
         "method": method,
         "scheme": "http",
         "path": path,
-        "raw_path": b"",
-        "query_string": b"",
+        "raw_path": raw_path,
+        "query_string": query_string,
         "root_path": "",
         "headers": converted,
         "client": None,
@@ -162,10 +164,16 @@ def create_dav_request_object(
     headers: (
         Sequence[tuple[bytes, bytes]] | dict[str, str] | dict[bytes, bytes] | None
     ) = None,
+    raw_path: bytes = b"",
+    query_string: bytes = b"",
 ) -> DAVRequest:
     return DAVRequest(
         scope=create_asgiref_http_scope_object(
-            method=method, path=path, headers=headers
+            method=method,
+            path=path,
+            headers=headers,
+            raw_path=raw_path,
+            query_string=query_string,
         ),
         receive=fake_receive,
         send=fake_send,

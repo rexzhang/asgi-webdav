@@ -6,6 +6,11 @@
     - feat(cli)!: the bare asgi-webdav [OPTIONS] form is removed
         - start the server via asgi-webdav serve [OPTIONS]; add serve to scripts and container CMDs
         - options and short flags are unchanged; dataclass-click joins the runtime dependencies
+- Security:
+    - fix(auth): close digest empty HA1 bypass for unsupported passwords
+        - Reject Digest authentication for hashlib, LDAP, and malformed password entries instead of using an empty HA1
+        - Gate Digest verification on http_digest_auth policy, validate signed nonces with nc replay checks and request binding, and compare credentials in constant time
+        - Reported by [Nuryudi BREAKDOWN (bakayaroww)](https://github.com/bakayaroww)
 - WebDAV support:
     - feat(compression): negotiate and stream compressed responses
         - gzip/deflate/zstd selection from multi-value Accept-Encoding with q-values, Vary, weak ETags, 406 handling, and 206/416/no-body/HEAD hard bypasses
