@@ -55,7 +55,11 @@ from tools.perf.summary import (
     load_or_init_meta,
     write_bench_summary,
 )
-from tools.perf.workloads import resolve_concurrencies, resolve_workloads
+from tools.perf.workloads import (
+    WORKLOAD_SUITE_NAMES,
+    resolve_concurrencies,
+    resolve_workloads,
+)
 
 VM_TIMEOUT = 600.0
 VM_BUILD_TIMEOUT = 5400.0
@@ -119,11 +123,12 @@ def _resolve_vm_bench_matrix(
     workload_names: Sequence[str] = (),
     concurrencies: Sequence[int] = (),
     *,
+    suite: str | None = None,
     duration: float | None = None,
     repeats: int | None = None,
     warmup: int | None = None,
 ) -> BenchMatrix:
-    workloads = resolve_workloads(workload_names, quick=quick)
+    workloads = resolve_workloads(workload_names, quick=quick, suite=suite)
     chosen_concurrencies = resolve_concurrencies(
         concurrencies, default=settings.concurrencies, quick=quick
     )
@@ -884,6 +889,12 @@ def vm_compat(quick: bool, run_dir: str | None) -> None:
 
 @vm.command("bench")
 @click.option("-w", "--workload", "workload_names", multiple=True)
+@click.option(
+    "--suite",
+    type=click.Choice(WORKLOAD_SUITE_NAMES),
+    default=None,
+    help="Named workload suite (cannot be combined with -w or --quick).",
+)
 @click.option("-c", "--concurrency", "concs", multiple=True, type=int)
 @click.option("--duration", type=float, default=None)
 @click.option("--repeats", type=int, default=None)
@@ -911,6 +922,7 @@ def vm_bench(
     quick: bool,
     run_dir: str | None,
     workload_names: tuple[str, ...],
+    suite: str | None,
     concs: tuple[int, ...],
     duration: float | None,
     repeats: int | None,
@@ -921,6 +933,10 @@ def vm_bench(
     save_baseline: bool,
 ) -> None:
     """Run the HTTP bench matrix inside the VM (GIL/FT)."""
+    if suite is not None and workload_names:
+        raise click.UsageError("--suite cannot be combined with -w/--workload")
+    if suite is not None and quick:
+        raise click.UsageError("--suite cannot be combined with --quick")
     if quick and any(value is not None for value in (duration, repeats, warmup)):
         raise click.UsageError(
             "--duration, --repeats and --warmup cannot be used with --quick"
@@ -939,6 +955,7 @@ def vm_bench(
         quick,
         workload_names,
         concs,
+        suite=suite,
         duration=duration,
         repeats=repeats,
         warmup=warmup,
@@ -1053,6 +1070,7 @@ def vm_bench(
     click.echo(f"vm bench done; summary: {the_run_dir / 'summary.md'}")
     custom_matrix = bool(
         workload_names
+        or suite is not None
         or concs
         or duration is not None
         or repeats is not None

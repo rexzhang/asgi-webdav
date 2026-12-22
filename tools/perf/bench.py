@@ -237,6 +237,15 @@ def bench_one_combo(
     (combos_dir / "sample.json").write_text(
         json.dumps(sample.to_dict(), indent=2) + "\n", encoding="utf-8"
     )
+    try:
+        resources = server.resource_snapshot()
+        (combos_dir / "resources.json").write_text(
+            json.dumps(resources, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+    except Exception:
+        # Resource sampling is optional evidence; never fail the benchmark.
+        pass
     return sample
 
 

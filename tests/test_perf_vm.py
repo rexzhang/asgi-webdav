@@ -56,6 +56,7 @@ from tools.perf.vm import (
     vm_bench_timeout,
 )
 from tools.perf.workloads import (
+    COMPRESSION_BOUNDARY_WORKLOADS,
     DEFAULT_WORKLOADS,
     QUICK_WORKLOADS,
     resolve_workloads,
@@ -939,6 +940,122 @@ def test_vm_bench_rejects_timing_options_with_quick() -> None:
     )
     assert result.exit_code != 0
     assert "cannot be used with --quick" in result.output
+
+
+def test_vm_bench_rejects_suite_conflicts_before_side_effects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    side_effects: list[str] = []
+    monkeypatch.setattr(
+        Settings,
+        "load",
+        lambda: side_effects.append("settings"),
+    )
+    monkeypatch.setattr(
+        vm_module, "ensure_vm", lambda *args, **kwargs: side_effects.append("vm")
+    )
+    for args in (
+        ["bench", "--suite", "compression", "--quick"],
+        ["bench", "--suite", "compression", "-w", GZIP_WORKLOAD],
+    ):
+        result = CliRunner().invoke(vm_module.vm, args)
+        assert result.exit_code == 2
+        assert "cannot be combined" in result.output
+        assert "Traceback" not in result.output
+    assert side_effects == []
+
+
+def test_resolve_vm_bench_matrix_supports_suite() -> None:
+    matrix = _resolve_vm_bench_matrix(
+        _settings(), False, (), (), suite="compression-boundary"
+    )
+    assert [workload.name for workload in matrix.workloads] == list(
+        COMPRESSION_BOUNDARY_WORKLOADS
+    )
+    with pytest.raises(ToolError, match="cannot be combined"):
+        _resolve_vm_bench_matrix(
+            _settings(), False, (GZIP_WORKLOAD,), (), suite="compression"
+        )
+    with pytest.raises(ToolError, match="--quick"):
+        _resolve_vm_bench_matrix(_settings(), True, (), (), suite="compression")
+    with pytest.raises(ToolError, match="unknown workload suite"):
+        _resolve_vm_bench_matrix(_settings(), False, (), (), suite="missing")
+
+
+def test_vm_bench_suite_exports_workloads_to_guest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings((1,))
+    captured: list[str] = []
+
+    def runner(
+        settings_arg: Settings,
+        script: str,
+        run_dir_arg: Path,
+        kind: str,
+        *,
+        timeout: float,
+        **kwargs: Any,
+    ) -> VmRunResult:
+        captured.append(script)
+        for label in VM_LABELS:
+            for workload in COMPRESSION_BOUNDARY_WORKLOADS:
+                _write_sample(run_dir_arg, label, workload, 1)
+        return VmRunResult(exit_code=0, timed_out=False, tarball_fetched=True)
+
+    _, saved = _prepare_vm_bench(monkeypatch, tmp_path, runner, settings=settings)
+    result = CliRunner().invoke(
+        vm_module.vm,
+        ["bench", "--suite", "compression-boundary"],
+    )
+    assert result.exit_code == 0, result.output
+    assert saved == []
+    assert captured
+    expected_workloads = ",".join(COMPRESSION_BOUNDARY_WORKLOADS)
+    assert f'export TOOLS_PERF_WORKLOADS="{expected_workloads}"' in captured[0]
+    assert "export TOOLS_PERF_CONCURRENCIES=1" in captured[0]
+
+
+def test_merge_valid_bench_results_preserves_resources_json(tmp_path: Path) -> None:
+    matrix = _one_workload_matrix()
+    expected_keys = expected_vm_bench_keys(matrix)
+    expected_manifests = {
+        label: bench_manifest_for_matrix(
+            matrix,
+            label=label,
+            variants=("base",),
+            compression_worker_count=None,
+            quick=False,
+            loadgen="driver",
+        )
+        for label in VM_LABELS
+    }
+    extracted = tmp_path / "extracted"
+    run_dir = tmp_path / "run"
+    for label in VM_LABELS:
+        label_dir = _write_label_tree(extracted, label, matrix)
+        combo_dir = label_dir / "base" / GZIP_WORKLOAD / "c1"
+        (combo_dir / "resources.json").write_text(
+            json.dumps({"threads": 2, "rss_kib": 100}), encoding="utf-8"
+        )
+    errors = _merge_valid_bench_results(
+        extracted, run_dir, expected_manifests, expected_keys, None
+    )
+    assert errors == []
+    merged_resource = (
+        run_dir
+        / "bench"
+        / VM_LABELS[0]
+        / "base"
+        / GZIP_WORKLOAD
+        / "c1"
+        / "resources.json"
+    )
+    assert merged_resource.is_file()
+    assert json.loads(merged_resource.read_text(encoding="utf-8")) == {
+        "threads": 2,
+        "rss_kib": 100,
+    }
 
 
 def test_vm_bench_validates_timing_before_starting_vm(

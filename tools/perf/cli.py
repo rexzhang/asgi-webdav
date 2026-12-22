@@ -95,6 +95,7 @@ from tools.perf.trend import (
 )
 from tools.perf.vm import vm
 from tools.perf.workloads import (
+    WORKLOAD_SUITE_NAMES,
     WORKLOAD_TABLE,
     resolve_concurrencies,
     resolve_workloads,
@@ -176,6 +177,12 @@ def fixtures(recreate: bool) -> None:
 @cli.command()
 @click.option("-p", "--interpreter", "labels", multiple=True)
 @click.option("-w", "--workload", "workload_names", multiple=True)
+@click.option(
+    "--suite",
+    type=click.Choice(WORKLOAD_SUITE_NAMES),
+    default=None,
+    help="Named workload suite (cannot be combined with -w or --quick).",
+)
 @click.option("-c", "--concurrency", "concs", multiple=True, type=int)
 @click.option("-v", "--variant", "variants", multiple=True)
 @click.option("--repeat", "repeats", type=int, default=None)
@@ -205,6 +212,7 @@ def fixtures(recreate: bool) -> None:
 def bench(
     labels: tuple[str, ...],
     workload_names: tuple[str, ...],
+    suite: str | None,
     concs: tuple[int, ...],
     variants: tuple[str, ...],
     repeats: int | None,
@@ -218,8 +226,12 @@ def bench(
     compression_min_length: int | None,
 ) -> None:
     """Run the HTTP throughput matrix."""
+    if suite is not None and workload_names:
+        raise click.UsageError("--suite cannot be combined with -w/--workload")
+    if suite is not None and quick:
+        raise click.UsageError("--suite cannot be combined with --quick")
     settings = Settings.load()
-    the_workloads = resolve_workloads(workload_names, quick=quick)
+    the_workloads = resolve_workloads(workload_names, quick=quick, suite=suite)
     validate_driver_only_loadgen(settings, loadgen, the_workloads)
     the_concs = resolve_concurrencies(
         concs, default=settings.concurrencies, quick=quick
@@ -695,6 +707,7 @@ def run(ctx: click.Context, quick: bool, run_dir: str | None) -> None:
         bench,
         labels=("py315",) if quick else (),
         workload_names=(),
+        suite=None,
         concs=(),
         variants=(),
         repeats=None,

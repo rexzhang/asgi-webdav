@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import gzip
 import json
+import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +23,7 @@ from tools.perf import baseline as baseline_module
 from tools.perf import bench as bench_module
 from tools.perf import cli as cli_module
 from tools.perf import loadgen
+from tools.perf import server as server_module
 from tools.perf.bench import (
     BenchContext,
     BenchSample,
@@ -58,6 +61,13 @@ from tools.perf.settings import Settings
 from tools.perf.summary import load_summary, write_bench_summary
 from tools.perf.tasks import bench_one as bench_one_task
 from tools.perf.workloads import (
+    COMPRESSION_BOUNDARY_WORKLOADS,
+    COMPRESSION_THRESHOLD_WORKLOADS,
+    COMPRESSION_WORKLOADS,
+    DEFAULT_WORKLOADS,
+    QUICK_WORKLOADS,
+    WORKLOAD_SUITE_NAMES,
+    WORKLOAD_SUITES,
     WORKLOAD_TABLE,
     Workload,
     resolve_concurrencies,
@@ -349,6 +359,18 @@ def test_resolve_workloads_and_concurrencies_rules() -> None:
     assert resolve_concurrencies((), default=(1, 4), quick=False) == (1, 4)
     with pytest.raises(ToolError):
         resolve_concurrencies((0,), default=(1, 4), quick=False)
+
+    for suite, expected in WORKLOAD_SUITES.items():
+        assert [
+            workload.name
+            for workload in resolve_workloads((), quick=False, suite=suite)
+        ] == list(expected)
+    with pytest.raises(ToolError, match="cannot be combined"):
+        resolve_workloads((GET_4K_GZIP_WORKLOAD,), quick=False, suite="compression")
+    with pytest.raises(ToolError, match="--quick"):
+        resolve_workloads((), quick=True, suite="compression")
+    with pytest.raises(ToolError, match="unknown workload suite"):
+        resolve_workloads((), quick=False, suite="missing")
 
 
 def test_estimate_load_timeout_regular_and_compression_modes() -> None:
@@ -1424,3 +1446,351 @@ def test_run_quick_uses_cpu_based_worker_count(
     assert result.exit_code == 0, result.output
     assert captured["kwargs"]["compression_worker_count"] == CPU_DEFAULT_WORKER_COUNT
     assert captured["kwargs"]["quick"] is True
+
+
+def test_compression_suites_and_new_workload_contracts() -> None:
+    assert DEFAULT_WORKLOADS == (
+        "options",
+        "head-4k",
+        "get-4k",
+        "get-64m",
+        "put-4k",
+        "propfind-0",
+        "propfind-1-10",
+        "propfind-1-100",
+        "propfind-1-1000",
+    )
+    assert QUICK_WORKLOADS == ("get-4k", "propfind-1-100")
+    assert WORKLOAD_SUITE_NAMES == (
+        "compression",
+        "compression-boundary",
+        "compression-threshold",
+    )
+    assert COMPRESSION_WORKLOADS == (
+        "get-4k-text-gzip",
+        "get-64m-text-gzip-stream",
+        "get-1m-incompressible-gzip-stream",
+        "propfind-1-1000-gzip",
+        "get-4k-text-deflate",
+        "get-64m-text-deflate-stream",
+        "get-1m-incompressible-deflate-stream",
+        "propfind-1-1000-deflate",
+        "get-4k-text-zstd",
+        "get-64m-text-zstd-stream",
+        "get-1m-incompressible-zstd-stream",
+        "propfind-1-1000-zstd",
+        "get-4k-text-identity",
+        "get-64m-text-identity-stream",
+        "get-1m-incompressible-identity",
+        "propfind-1-1000-identity",
+        "get-64m-bypass-identity-stream",
+    )
+    assert COMPRESSION_BOUNDARY_WORKLOADS == (
+        "get-512b-text-identity",
+        "get-1k-text-gzip",
+        "get-1k-text-deflate",
+        "get-1k-text-zstd",
+        "get-512b-text-forced-gzip",
+        "get-512b-text-forced-deflate",
+        "get-512b-text-forced-zstd",
+        "head-4k-text-gzip",
+        "head-4k-text-deflate",
+        "head-4k-text-zstd",
+        "get-4k-text-refused",
+    )
+    assert (
+        len(COMPRESSION_THRESHOLD_WORKLOADS)
+        == len(set(COMPRESSION_THRESHOLD_WORKLOADS))
+        == 27
+    )
+    assert all(
+        name in WORKLOAD_TABLE for name in WORKLOAD_SUITES["compression-threshold"]
+    )
+    assert "get-4k-json-gzip-threshold" in COMPRESSION_THRESHOLD_WORKLOADS
+    assert "get-4k-html-zstd-threshold" in COMPRESSION_THRESHOLD_WORKLOADS
+
+    for encoding in ("gzip", "deflate", "zstd"):
+        head = WORKLOAD_TABLE[f"head-4k-text-{encoding}"]
+        assert head.method == "HEAD"
+        assert head.path == "/fs/4k.txt"
+        assert head.accept_encoding == encoding
+        assert head.expected_status == 200
+        assert head.expected_content_encoding == encoding
+        assert head.driver_only is True
+        assert head.count_mode is None
+        identity_1k = WORKLOAD_TABLE["get-4k-text-identity"]
+        assert identity_1k.accept_encoding == "identity"
+        assert identity_1k.expected_content_encoding == "identity"
+        assert identity_1k.driver_only is True
+
+    identity_64m = WORKLOAD_TABLE["get-64m-text-identity-stream"]
+    assert identity_64m.path == "/fs/64m.txt"
+    assert identity_64m.accept_encoding == "identity"
+    assert identity_64m.expected_status == 200
+    assert identity_64m.expected_content_encoding == "identity"
+    assert identity_64m.count_mode is None
+    assert identity_64m.driver_only is True
+    identity_propfind = WORKLOAD_TABLE["propfind-1-1000-identity"]
+    assert identity_propfind.expected_status == 207
+    assert identity_propfind.accept_encoding == "identity"
+    assert identity_propfind.expected_content_encoding == "identity"
+    assert identity_propfind.driver_only is True
+    bypass = WORKLOAD_TABLE["get-64m-bypass-identity-stream"]
+    assert bypass.path == "/fs/64m.bin"
+    assert bypass.accept_encoding == "gzip"
+    assert bypass.expected_content_encoding == "identity"
+    assert bypass.count_mode is None
+    assert bypass.driver_only is True
+    refused = WORKLOAD_TABLE["get-4k-text-refused"]
+    assert refused.accept_encoding == "identity;q=0"
+    assert refused.expected_status == 406
+    assert refused.expected_content_encoding == "identity"
+    assert refused.driver_only is True
+    assert refused.count_mode is None
+
+
+def test_bench_cli_rejects_suite_conflicts_before_side_effects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    side_effects: list[str] = []
+    monkeypatch.setattr(
+        cli_module,
+        "Settings",
+        SimpleNamespace(load=lambda: side_effects.append("settings")),
+    )
+    for args in (
+        ["bench", "--suite", "compression", "--quick"],
+        ["bench", "--suite", "compression", "-w", GET_4K_GZIP_WORKLOAD],
+    ):
+        result = CliRunner().invoke(cli_module.cli, args)
+        assert result.exit_code == 2
+        assert "cannot be combined" in result.output
+        assert "Traceback" not in result.output
+    assert side_effects == []
+
+
+def test_bench_cli_suite_expands_matrix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, Any] = {}
+    interpreter = SimpleNamespace(label="py315", available=True, version="3.15")
+    monkeypatch.setattr(Settings, "load", lambda: _settings())
+    monkeypatch.setattr(cli_module, "ensure_fixtures", lambda *a, **k: None)
+    monkeypatch.setattr(cli_module, "create_run_dir", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(
+        cli_module, "discover_interpreters", lambda *a, **k: [interpreter]
+    )
+    monkeypatch.setattr(cli_module, "resolve_loadgen", lambda *a, **k: "driver")
+    monkeypatch.setattr(cli_module, "_sync_host_interpreters", lambda *a, **k: None)
+    monkeypatch.setattr(cli_module, "write_meta", lambda *a, **k: None)
+    monkeypatch.setattr(cli_module, "collect_bench_samples", lambda *a, **k: [])
+    monkeypatch.setattr(cli_module, "write_bench_summary", lambda *a, **k: None)
+
+    def fake_run(
+        ctx: BenchContext, interp: Any, variants: Any, matrix: Any, **kwargs: Any
+    ) -> None:
+        captured["matrix"] = matrix
+
+    monkeypatch.setattr(cli_module, "run_bench_for_interpreter", fake_run)
+    result = CliRunner().invoke(
+        cli_module.cli,
+        ["bench", "--suite", "compression-boundary", "--loadgen", "driver"],
+    )
+    assert result.exit_code == 0, result.output
+    assert [w.name for w in captured["matrix"].workloads] == list(
+        COMPRESSION_BOUNDARY_WORKLOADS
+    )
+
+
+def test_parse_proc_resources_branches() -> None:
+    peak = server_module._parse_proc_resources(
+        "Name:\tpython\nVmRSS:\t100 kB\nVmHWM:\t250 kB\nThreads:\t4\n"
+    )
+    assert peak == (250, "peak", 4)
+    current = server_module._parse_proc_resources("VmRSS:\t128 kB\nThreads:\t2\n")
+    assert current == (128, "current", 2)
+    invalid = server_module._parse_proc_resources(
+        "malformed\nVmHWM:\tbad kB\nThreads:\tbad\n"
+    )
+    assert invalid == (None, None, None)
+    missing_threads = server_module._parse_proc_resources("Threads:\n")
+    assert missing_threads == (None, None, None)
+    empty_values = server_module._parse_proc_resources("VmHWM:\nVmRSS:\nThreads:\t1\n")
+    assert empty_values == (None, None, 1)
+
+
+def test_read_proc_resources_reads_status_and_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakePath:
+        def __init__(self, value: str) -> None:
+            self.value = value
+
+        def read_text(self, **kwargs: Any) -> str:
+            return "VmHWM:\t10 kB\nThreads:\t2\n"
+
+    monkeypatch.setattr(server_module, "Path", FakePath)
+    assert server_module._read_proc_resources(42) == (10, "peak", 2)
+
+    class MissingPath(FakePath):
+        def read_text(self, **kwargs: Any) -> str:
+            raise OSError("missing proc status")
+
+    monkeypatch.setattr(server_module, "Path", MissingPath)
+    assert server_module._read_proc_resources(42) == (None, None, None)
+
+
+def test_read_ps_resources_and_failure_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_output(args: list[str]) -> str:
+        if "rss=" in args:
+            return " 2048\n"
+        return "USER PID\n\nrex 42 one\n    42 two\n"
+
+    monkeypatch.setattr(server_module, "_ps_output", fake_output)
+    assert server_module._read_ps_resources(42) == (2048, 2)
+    monkeypatch.setattr(
+        server_module,
+        "_ps_output",
+        lambda args: "USER PID\nrex 42 one\n42 0.0 S\n" if "MAX" not in args else "",
+    )
+    assert server_module._read_ps_resources(42) == (None, 2)
+    monkeypatch.setattr(server_module, "_ps_output", lambda args: "oops\n")
+    assert server_module._read_ps_resources(42) == (None, None)
+    monkeypatch.setattr(server_module, "_ps_output", lambda args: "")
+    assert server_module._read_ps_resources(42) == (None, None)
+
+
+def test_ps_output_failure_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing_run(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("ps unavailable")
+
+    monkeypatch.setattr(subprocess, "run", failing_run)
+    assert server_module._ps_output(["-M"]) == ""
+
+    def nonzero_run(*args: Any, **kwargs: Any) -> Any:
+        return SimpleNamespace(returncode=1, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", nonzero_run)
+    assert server_module._ps_output(["-M"]) == ""
+
+    def ok_run(*args: Any, **kwargs: Any) -> Any:
+        return SimpleNamespace(returncode=0, stdout="ok\n")
+
+    monkeypatch.setattr(subprocess, "run", ok_run)
+    assert server_module._ps_output(["-M"]) == "ok\n"
+
+
+def test_server_resource_snapshot_uses_proc_then_ps_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handle = object.__new__(server_module.ServerHandle)
+    handle.process = SimpleNamespace(pid=42)  # type: ignore[assignment]
+    monkeypatch.setattr(
+        server_module, "_read_proc_resources", lambda pid: (100, "peak", 3)
+    )
+    monkeypatch.setattr(server_module, "_read_ps_resources", lambda pid: (200, 5))
+    assert handle.resource_snapshot() == {
+        "platform": sys.platform,
+        "rss_kib": 100,
+        "rss_kind": "peak",
+        "threads": 3,
+    }
+    monkeypatch.setattr(
+        server_module, "_read_proc_resources", lambda pid: (None, None, None)
+    )
+    assert handle.resource_snapshot() == {
+        "platform": sys.platform,
+        "rss_kib": 200,
+        "rss_kind": "current",
+        "threads": 5,
+    }
+    monkeypatch.setattr(
+        server_module, "_read_proc_resources", lambda pid: (None, None, 2)
+    )
+    assert handle.resource_snapshot() == {
+        "platform": sys.platform,
+        "rss_kib": None,
+        "rss_kind": None,
+        "threads": 2,
+    }
+
+
+class _ResourceServer(_Server):
+    def __init__(
+        self,
+        cpu_values: list[float],
+        snapshot: dict[str, Any] | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        super().__init__(cpu_values)
+        self._snapshot = snapshot
+        self._error = error
+
+    def resource_snapshot(self) -> dict[str, Any]:
+        if self._error is not None:
+            raise self._error
+        assert self._snapshot is not None
+        return self._snapshot
+
+
+def test_bench_one_combo_writes_resources_and_tolerates_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        bench_module, "run_driver_load", lambda *args, **kwargs: _raw(10.0, 1.0, 2.0)
+    )
+    ctx = BenchContext(_settings(), tmp_path, "driver", [])
+    snapshot = {
+        "platform": "test",
+        "rss_kib": 512,
+        "rss_kind": "peak",
+        "threads": 2,
+    }
+    workload = Workload("unit-resource", "GET", "/")
+    bench_one_combo(
+        ctx,
+        _Interp(),  # type: ignore[arg-type]
+        _ResourceServer([0.0, 0.0], snapshot),  # type: ignore[arg-type]
+        workload,
+        1,
+        "base",
+        duration=1.0,
+        repeats=1,
+        warmup=0,
+    )
+    resource_path = (
+        tmp_path
+        / "bench"
+        / "py315"
+        / "base"
+        / "unit-resource"
+        / "c1"
+        / "resources.json"
+    )
+    assert json.loads(resource_path.read_text(encoding="utf-8")) == snapshot
+
+    failed_workload = Workload("unit-resource-fail", "GET", "/")
+    sample = bench_one_combo(
+        ctx,
+        _Interp(),  # type: ignore[arg-type]
+        _ResourceServer([0.0, 0.0], error=RuntimeError("boom")),  # type: ignore[arg-type]
+        failed_workload,
+        1,
+        "base",
+        duration=1.0,
+        repeats=1,
+        warmup=0,
+    )
+    assert sample.workload == failed_workload.name
+    failed_path = (
+        tmp_path
+        / "bench"
+        / "py315"
+        / "base"
+        / "unit-resource-fail"
+        / "c1"
+        / "resources.json"
+    )
+    assert not failed_path.exists()

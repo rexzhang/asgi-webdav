@@ -5,8 +5,10 @@ from __future__ import annotations
 import http.client
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from tools.common.env import REPO_ROOT
 from tools.perf.interpreters import Interpreter
@@ -36,6 +38,88 @@ def parse_cputime(text: str) -> float:
         except ValueError:
             return 0.0
     return seconds
+
+
+def _parse_kib(value: str) -> int | None:
+    fields = value.split()
+    if not fields:
+        return None
+    try:
+        return int(fields[0])
+    except ValueError:
+        return None
+
+
+def _parse_proc_resources(text: str) -> tuple[int | None, str | None, int | None]:
+    peak_kib: int | None = None
+    current_kib: int | None = None
+    threads: int | None = None
+    for line in text.splitlines():
+        key, separator, value = line.partition(":")
+        if not separator:
+            continue
+        if key == "VmHWM":
+            peak_kib = _parse_kib(value)
+        elif key == "VmRSS":
+            current_kib = _parse_kib(value)
+        elif key == "Threads":
+            try:
+                threads = int(value.split()[0])
+            except (ValueError, IndexError):
+                threads = None
+    if peak_kib is not None:
+        return peak_kib, "peak", threads
+    if current_kib is not None:
+        return current_kib, "current", threads
+    return None, None, threads
+
+
+def _read_proc_resources(pid: int) -> tuple[int | None, str | None, int | None]:
+    try:
+        text = Path(f"/proc/{pid}/status").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None, None, None
+    return _parse_proc_resources(text)
+
+
+def _ps_output(args: list[str]) -> str:
+    try:
+        result = subprocess.run(
+            ["ps", *args],
+            timeout=10,
+            text=True,
+            capture_output=True,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if result.returncode != 0:
+        return ""
+    return result.stdout
+
+
+def _is_thread_row(line: str, pid: int) -> bool:
+    fields = line.split()
+    if not fields:
+        return False
+    pid_text = str(pid)
+    if fields[0] == pid_text:
+        return True
+    return len(fields) >= 2 and fields[1] == pid_text
+
+
+def _read_ps_resources(pid: int) -> tuple[int | None, int | None]:
+    rss_text = _ps_output(["-o", "rss=", "-p", str(pid)]).strip()
+    try:
+        rss_kib: int | None = int(rss_text) if rss_text else None
+    except ValueError:
+        rss_kib = None
+    thread_rows = [
+        line
+        for line in _ps_output(["-M", "-p", str(pid)]).splitlines()
+        if _is_thread_row(line, pid)
+    ]
+    threads = len(thread_rows) if thread_rows else None
+    return rss_kib, threads
 
 
 def _probe_ready(port: int) -> bool:
@@ -124,6 +208,19 @@ class ServerHandle:
 
     def cpu_seconds(self) -> float:
         return max(0.0, self._read_cpu() - self.cpu_start)
+
+    def resource_snapshot(self) -> dict[str, Any]:
+        pid = self.process.pid
+        rss_kib, rss_kind, threads = _read_proc_resources(pid)
+        if rss_kib is None and threads is None:
+            rss_kib, threads = _read_ps_resources(pid)
+            rss_kind = "current" if rss_kib is not None else None
+        return {
+            "platform": sys.platform,
+            "rss_kib": rss_kib,
+            "rss_kind": rss_kind,
+            "threads": threads,
+        }
 
     def _read_cpu(self) -> float:
         try:

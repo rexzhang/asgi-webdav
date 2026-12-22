@@ -312,6 +312,95 @@ for _encoding in ("deflate", "zstd"):
         expected_content_encoding=_encoding,
     )
 
+WORKLOAD_TABLE["propfind-1-1000-identity"] = replace(
+    _propfind_gzip,
+    name="propfind-1-1000-identity",
+    accept_encoding="identity",
+    expected_content_encoding="identity",
+    decode_probe_every=0,
+)
+WORKLOAD_TABLE["get-4k-text-identity"] = _compression_workload(
+    "get-4k-text-identity",
+    "/fs/4k.txt",
+    "identity",
+    expected_content_encoding="identity",
+    decode_probe_every=0,
+)
+WORKLOAD_TABLE["get-64m-text-identity-stream"] = _compression_workload(
+    "get-64m-text-identity-stream",
+    "/fs/64m.txt",
+    "identity",
+    expected_content_encoding="identity",
+    decode_probe_every=0,
+)
+WORKLOAD_TABLE["get-64m-bypass-identity-stream"] = _compression_workload(
+    "get-64m-bypass-identity-stream",
+    "/fs/64m.bin",
+    "gzip",
+    expected_content_encoding="identity",
+)
+for _encoding in _COMPRESSION_ENCODINGS:
+    _head_name = f"head-4k-text-{_encoding}"
+    WORKLOAD_TABLE[_head_name] = Workload(
+        name=_head_name,
+        method="HEAD",
+        path="/fs/4k.txt",
+        accept_encoding=_encoding,
+        expected_status=200,
+        expected_content_encoding=_encoding,
+        driver_only=True,
+    )
+WORKLOAD_TABLE["get-4k-text-refused"] = Workload(
+    name="get-4k-text-refused",
+    method="GET",
+    path="/fs/4k.txt",
+    accept_encoding="identity;q=0",
+    expected_status=406,
+    expected_content_encoding="identity",
+    driver_only=True,
+)
+
+COMPRESSION_WORKLOADS: tuple[str, ...] = tuple(
+    name
+    for _encoding in _COMPRESSION_ENCODINGS
+    for name in (
+        f"get-4k-text-{_encoding}",
+        f"get-64m-text-{_encoding}-stream",
+        f"get-1m-incompressible-{_encoding}-stream",
+        f"propfind-1-1000-{_encoding}",
+    )
+) + (
+    "get-4k-text-identity",
+    "get-64m-text-identity-stream",
+    "get-1m-incompressible-identity",
+    "propfind-1-1000-identity",
+    "get-64m-bypass-identity-stream",
+)
+COMPRESSION_BOUNDARY_WORKLOADS: tuple[str, ...] = (
+    "get-512b-text-identity",
+    "get-1k-text-gzip",
+    "get-1k-text-deflate",
+    "get-1k-text-zstd",
+    "get-512b-text-forced-gzip",
+    "get-512b-text-forced-deflate",
+    "get-512b-text-forced-zstd",
+    "head-4k-text-gzip",
+    "head-4k-text-deflate",
+    "head-4k-text-zstd",
+    "get-4k-text-refused",
+)
+COMPRESSION_THRESHOLD_WORKLOADS: tuple[str, ...] = tuple(
+    f"get-{entry[0]}-{encoding}-threshold"
+    for encoding in _COMPRESSION_ENCODINGS
+    for entry in _THRESHOLD_FIXTURES
+)
+WORKLOAD_SUITES: dict[str, tuple[str, ...]] = {
+    "compression": COMPRESSION_WORKLOADS,
+    "compression-boundary": COMPRESSION_BOUNDARY_WORKLOADS,
+    "compression-threshold": COMPRESSION_THRESHOLD_WORKLOADS,
+}
+WORKLOAD_SUITE_NAMES: tuple[str, ...] = tuple(WORKLOAD_SUITES)
+
 DEFAULT_WORKLOADS: tuple[str, ...] = (
     "options",
     "head-4k",
@@ -326,10 +415,22 @@ DEFAULT_WORKLOADS: tuple[str, ...] = (
 QUICK_WORKLOADS: tuple[str, ...] = ("get-4k", "propfind-1-100")
 
 
-def resolve_workloads(names: Sequence[str], *, quick: bool) -> tuple[Workload, ...]:
-    chosen = (
-        tuple(names) if names else (QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS)
-    )
+def resolve_workloads(
+    names: Sequence[str], *, quick: bool, suite: str | None = None
+) -> tuple[Workload, ...]:
+    if suite is not None:
+        if names:
+            raise ToolError("workload suite cannot be combined with -w/--workload")
+        if quick:
+            raise ToolError("workload suite cannot be combined with --quick")
+        try:
+            chosen = WORKLOAD_SUITES[suite]
+        except KeyError:
+            raise ToolError(f"unknown workload suite {suite!r}") from None
+    else:
+        chosen = (
+            tuple(names) if names else (QUICK_WORKLOADS if quick else DEFAULT_WORKLOADS)
+        )
     workloads: list[Workload] = []
     for name in chosen:
         workload = WORKLOAD_TABLE.get(name)

@@ -11,6 +11,10 @@
         - Close uvicorn INFO and below logs, honor logging.enable=false, and add logging.admin_log (default false)
     - perf(logging): trim per-request logging overhead
         - Honor logging.access_log, avoid duplicate admin formatting, and remove eager debug log work
+- Performance:
+    - perf(tools): add named compression benchmark suites
+        - Add compression, compression-boundary, and compression-threshold suites plus HEAD, 406, and identity control workloads
+        - Record RSS and thread snapshots in resources.json without changing summary schema
 
 ## 2.4.0 - 20261221
 
