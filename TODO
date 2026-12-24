@@ -86,7 +86,6 @@ long-term:
         - 核心代码作为 ASGI app 分发
     ☐ file_system provider 同步文件操作迁移到 aiofiles
         - shutil.rmtree/copytree/copystat/copy2、Path.touch 等阻塞事件循环 (asgi_webdav/provider/file_system.py:80,441,487,488,503,530,535,600)
-        - 顺带梳理: COPY 的 Depth: 1/infinity 未区分, 均为完整递归 copytree (asgi_webdav/provider/file_system.py:535)
     ☐ 支持 noGIL
         - 路线图(plan): docker 镜像切 3.15t, 实验线 -ft tag 先行, 六闸门验证后转正
         - 触发条件(全部满足才进阶段 1)

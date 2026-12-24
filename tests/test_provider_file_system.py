@@ -258,6 +258,37 @@ def test_copy_dir_depth0(tmp_path: Path) -> None:
     assert FileSystemProvider._copy_dir_depth0(src, dst, overwrite=False) is False
 
 
+def test_copy_dir_depth1(tmp_path: Path) -> None:
+    src = tmp_path / "d1_src"
+    src.mkdir()
+    (src / "root.txt").write_bytes(b"root")
+    (src / "child-props.davext").write_bytes(b"props")
+    (src / "upload.davtmp").write_bytes(b"tmp")
+    child = src / "child"
+    child.mkdir()
+    (child / "nested.txt").write_bytes(b"nested")
+    (child / "nested-props.davext").write_bytes(b"nested-props")
+    deep = child / "deep"
+    deep.mkdir()
+    (deep / "leaf.txt").write_bytes(b"leaf")
+
+    dst = tmp_path / "d1_dst"
+    assert FileSystemProvider._copy_dir_depth1(src, dst) is True
+    assert (dst / "root.txt").read_bytes() == b"root"
+    assert (dst / "child-props.davext").read_bytes() == b"props"
+    assert not (dst / "upload.davtmp").exists()
+    assert (dst / "child").is_dir()
+    assert list((dst / "child").iterdir()) == []
+    assert (child / "nested.txt").read_bytes() == b"nested"
+
+    # existing destination without overwrite -> False
+    assert FileSystemProvider._copy_dir_depth1(src, dst, overwrite=False) is False
+
+    (dst / "existing.txt").write_bytes(b"existing")
+    assert FileSystemProvider._copy_dir_depth1(src, dst, overwrite=True) is True
+    assert (dst / "root.txt").read_bytes() == b"root"
+
+
 @pytest.mark.asyncio
 async def test_get_dav_property_d1_infinity_depth_exhausted(
     tmp_path: Path,

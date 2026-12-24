@@ -1561,6 +1561,31 @@ class FileSystemProvider(DAVProvider):
 
         return True
 
+    @staticmethod
+    def _copy_dir_depth1(
+        src_path: Path, dst_path: Path, overwrite: bool = False
+    ) -> bool:
+        ignore_temporary = shutil.ignore_patterns(
+            f"*{DAV_RESERVED_FILE_SUFFIX_TEMPORARY}"
+        )
+
+        def ignore(directory: str, names: list[str]) -> set[str]:
+            if Path(directory) != src_path:
+                return set(names)
+            return ignore_temporary(directory, names)
+
+        try:
+            shutil.copytree(
+                src_path,
+                dst_path,
+                dirs_exist_ok=overwrite,
+                ignore=ignore,
+            )
+        except (FileExistsError, FileNotFoundError):
+            return False
+
+        return True
+
     async def _copy_property_file(self, src_path: Path, des_path: Path) -> None:
         property_src_path = self._get_fs_properties_path(src_path)
         if not await aiofiles.ospath.exists(property_src_path):
@@ -1608,7 +1633,7 @@ class FileSystemProvider(DAVProvider):
             return success_return(dst_existed)
 
         # copy dir
-        if request.depth != DAVDepth.ZERO:  # TODO .d1 .infinity
+        if request.depth == DAVDepth.INFINITY:
             # TODO aiofile
             shutil.copytree(
                 src_fs_path,
@@ -1620,7 +1645,12 @@ class FileSystemProvider(DAVProvider):
             await self._copy_property_file(src_fs_path, dst_fs_path)
             return success_return(dst_existed)
 
-        if self._copy_dir_depth0(src_fs_path, dst_fs_path, request.overwrite):
+        copied = (
+            self._copy_dir_depth1(src_fs_path, dst_fs_path, request.overwrite)
+            if request.depth == DAVDepth.ONE
+            else self._copy_dir_depth0(src_fs_path, dst_fs_path, request.overwrite)
+        )
+        if copied:
             await self._copy_property_file(src_fs_path, dst_fs_path)
             return success_return(dst_existed)
 

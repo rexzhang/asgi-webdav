@@ -2137,11 +2137,6 @@ async def test_method_copy_collection_depth1(
     assert await get_response_content(response) == file_content
 
     # Depth 1: the child collection is copied, its members are not.
-    # fs copies collections fully recursive for Depth:1 (RFC deviation,
-    # registered) — expected to fail there until implemented
-    if provider_name == "fs":
-        pytest.xfail("fs does not implement Depth:1 collection copy")
-
     scope, receive = get_test_scope(
         "PROPFIND", b"", f"{base_path}/d1_dst/sub", depth="1"
     )

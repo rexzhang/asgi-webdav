@@ -14,6 +14,8 @@
 - WebDAV support:
     - fix(provider): make PUT cleanup single-owner
         - Consume close ownership before os.close, track executor claims for submit failures, and route cancellation and disconnect cleanup through _PutUpload
+    - fix(provider): honor Depth:1 for filesystem collection copies
+        - Copy direct child files and create child collections empty without copying their members
 - Performance:
     - perf(tools): add named compression benchmark suites
         - Add compression, compression-boundary, and compression-threshold suites plus HEAD, 406, and identity control workloads
