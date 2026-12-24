@@ -95,14 +95,24 @@ async def _finish_task_quietly(task: asyncio.Task[Any]) -> None:
 
 
 @pytest.fixture
-def closed(mocker: MockerFixture) -> list[int]:
+def closed(mocker: MockerFixture, tmp_path: Path) -> list[int]:
     tracked: list[int] = []
+    opened: set[int] = set()
+    real_open = os.open
     real_close = os.close
 
+    def tracking_open(file: Any, *args: Any, **kwargs: Any) -> int:
+        fd = real_open(file, *args, **kwargs)
+        if Path(file).is_relative_to(tmp_path):
+            opened.add(fd)
+        return fd
+
     def tracking_close(fd: int) -> None:
-        tracked.append(fd)
+        if fd in opened:
+            tracked.append(fd)
         real_close(fd)
 
+    mocker.patch("os.open", side_effect=tracking_open)
     mocker.patch("os.close", side_effect=tracking_close)
     return tracked
 
