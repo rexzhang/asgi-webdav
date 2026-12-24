@@ -5,7 +5,8 @@ import errno
 import json
 import os
 import shutil
-from collections.abc import AsyncIterator
+import threading
+from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
@@ -173,6 +174,23 @@ class _PutStream:
     target_exists: bool
 
 
+@dataclass
+class _ClosableFd:
+    current: int | None
+
+    def take(self) -> int | None:
+        fd = self.current
+        self.current = None
+        return fd
+
+
+def _close_fd_quiet(fd: int | None) -> None:
+    if fd is None:
+        return
+    with suppress(OSError):
+        os.close(fd)
+
+
 def _put_start_write(fs_path: Path, first_chunk: bytes, is_last: bool) -> _PutStream:
     """precheck + O_EXCL temp + write the first chunk (+ close and
     replace when the body is a single chunk) in ONE worker-thread hop —
@@ -189,10 +207,13 @@ def _put_start_write(fs_path: Path, first_chunk: bytes, is_last: bool) -> _PutSt
             _put_error_status(e, fs_path), -1, None, precheck.target_exists
         )
 
+    open_fd = _ClosableFd(fd)
     try:
-        _write_all(fd, first_chunk)
+        current_fd = cast("int", open_fd.current)
+        _write_all(current_fd, first_chunk)
         if is_last:
-            os.close(fd)
+            closing_fd = cast("int", open_fd.take())
+            os.close(closing_fd)
             os.replace(tmp_path, fs_path)
             return _PutStream(
                 204 if precheck.target_exists else 201,
@@ -200,17 +221,15 @@ def _put_start_write(fs_path: Path, first_chunk: bytes, is_last: bool) -> _PutSt
                 None,
                 precheck.target_exists,
             )
-        return _PutStream(None, fd, tmp_path, precheck.target_exists)
+        return _PutStream(None, current_fd, tmp_path, precheck.target_exists)
     except OSError as e:
-        with suppress(OSError):
-            os.close(fd)
+        _close_fd_quiet(open_fd.take())
         _remove_tmp_quiet(tmp_path)
         return _PutStream(
             _put_error_status(e, fs_path), -1, None, precheck.target_exists
         )
     except BaseException:
-        with suppress(OSError):
-            os.close(fd)
+        _close_fd_quiet(open_fd.take())
         _remove_tmp_quiet(tmp_path)
         raise
 
@@ -227,80 +246,344 @@ def _put_stream_chunk(
     replaces the target in the same hop (returns the response status),
     otherwise returns None (write still in progress).  Failures clean up
     and return the mapped status."""
+    open_fd = _ClosableFd(fd)
     try:
-        _write_all(fd, chunk)
+        current_fd = cast("int", open_fd.current)
+        _write_all(current_fd, chunk)
         if is_last:
-            os.close(fd)
+            closing_fd = cast("int", open_fd.take())
+            os.close(closing_fd)
             os.replace(tmp_path, fs_path)
             return 204 if target_exists else 201
         return None
     except OSError as e:
-        with suppress(OSError):
-            os.close(fd)
+        _close_fd_quiet(open_fd.take())
         _remove_tmp_quiet(tmp_path)
         return _put_error_status(e, fs_path)
+    except BaseException:
+        _close_fd_quiet(open_fd.take())
+        _remove_tmp_quiet(tmp_path)
+        raise
 
 
 def _put_discard_tmp(fd: int, tmp_path: Path) -> None:
-    # best effort: idempotent for an already-closed descriptor
-    with suppress(OSError):
-        os.close(fd)
-    _remove_tmp_quiet(tmp_path)
+    # single-use cleanup; the caller owns the fd and never passes it twice
+    try:
+        with suppress(OSError):
+            os.close(fd)
+    finally:
+        _remove_tmp_quiet(tmp_path)
 
 
-# aiofiles.os.wrap is aiofiles' public run_in_executor wrapper (same
-# mechanism and default executor as every other aiofiles call)
-_put_start_write_async = aiofiles.os.wrap(_put_start_write)
-_put_stream_chunk_async = aiofiles.os.wrap(_put_stream_chunk)
-_put_discard_tmp_async = aiofiles.os.wrap(_put_discard_tmp)
+_PUT_OP_REVOKED = object()
+
+
+@dataclass(frozen=True)
+class _PutOpOutcome:
+    result: Any = None
+    error: BaseException | None = None
+    submit_error: BaseException | None = None
+    cancelled: bool = False
+    revoked: bool = False
+
+
+def _wake_put_waiters(waiters: list[asyncio.Future[None]]) -> None:
+    for waiter in waiters:
+        if not waiter.done():
+            waiter.set_result(None)
+
+
+class _PutOpGate:
+    """One-shot claim record shared by the request and its executor hop."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self._lock = threading.Lock()
+        self._claimed = False
+        self._revoked = False
+        self._done = False
+        self._result: Any = None
+        self._error: BaseException | None = None
+        self._waiters: list[asyncio.Future[None]] = []
+
+    def run(self, func: Callable[..., Any], args: tuple[Any, ...]) -> Any:
+        with self._lock:
+            if self._revoked:
+                return _PUT_OP_REVOKED
+            self._claimed = True
+        try:
+            result = func(*args)
+        except BaseException as exc:
+            self._publish(None, exc)
+            raise
+        else:
+            self._publish(result, None)
+            return result
+
+    def revoke(self) -> bool:
+        with self._lock:
+            if not self._claimed and not self._done:
+                self._revoked = True
+                return True
+            return False
+
+    def _publish(self, result: Any, error: BaseException | None) -> None:
+        with self._lock:
+            self._result = result
+            self._error = error
+            self._done = True
+            waiters = self._waiters
+            self._waiters = []
+        if waiters:
+            with suppress(RuntimeError):
+                self._loop.call_soon_threadsafe(_wake_put_waiters, waiters)
+
+    def is_done(self) -> bool:
+        with self._lock:
+            return self._done
+
+    def outcome(self) -> tuple[Any, BaseException | None]:
+        with self._lock:
+            return self._result, self._error
+
+    def add_waiter(self) -> asyncio.Future[None] | None:
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            if self._done:
+                return None
+            waiter: asyncio.Future[None] = loop.create_future()
+            self._waiters.append(waiter)
+            return waiter
+
+
+async def _wait_gate(gate: _PutOpGate) -> bool:
+    cancelled = False
+    waiter = gate.add_waiter()
+    if waiter is None:
+        return cancelled
+    while not waiter.done():
+        try:
+            await asyncio.wait({waiter})
+        except asyncio.CancelledError:
+            cancelled = True
+    return cancelled
+
+
+async def _wait_put_future_once(future: asyncio.Future[Any]) -> bool:
+    if future.done():
+        return False
+    try:
+        await asyncio.wait({future})
+    except asyncio.CancelledError:
+        return True
+    return False
+
+
+async def _wait_put_future_complete(future: asyncio.Future[Any]) -> bool:
+    cancelled = False
+    while not future.done():
+        try:
+            await asyncio.wait({future})
+        except asyncio.CancelledError:
+            cancelled = True
+    return cancelled
+
+
+def _take_put_future_outcome(
+    future: asyncio.Future[Any],
+) -> tuple[Any, BaseException | None]:
+    if future.cancelled():
+        return None, asyncio.CancelledError()
+    try:
+        return future.result(), None
+    except BaseException as exc:
+        return None, exc
+
+
+def _consume_put_future(future: asyncio.Future[Any]) -> None:
+    if not future.cancelled():
+        future.exception()
+
+
+async def _settle_put_future(
+    gate: _PutOpGate,
+    future: asyncio.Future[Any],
+    *,
+    cancelled: bool,
+    cancel_first: bool,
+) -> _PutOpOutcome:
+    result, error = _take_put_future_outcome(future)
+    if error is None:
+        return _PutOpOutcome(result=result, cancelled=cancelled)
+    submit_error = None if cancel_first else error
+    if gate.is_done():
+        gate_result, gate_error = gate.outcome()
+        if gate_error is not None:
+            return _PutOpOutcome(error=gate_error, cancelled=cancelled)
+        return _PutOpOutcome(
+            result=gate_result,
+            submit_error=submit_error,
+            cancelled=cancelled,
+        )
+    if gate.revoke():
+        return _PutOpOutcome(
+            submit_error=submit_error,
+            cancelled=cancelled,
+            revoked=True,
+        )
+    cancelled = await _wait_gate(gate) or cancelled
+    gate_result, gate_error = gate.outcome()
+    return _PutOpOutcome(
+        result=gate_result,
+        error=gate_error,
+        submit_error=submit_error,
+        cancelled=cancelled,
+    )
+
+
+async def _run_put_op(
+    func: Callable[..., Any],
+    args: tuple[Any, ...],
+    *,
+    revoke_on_cancel: bool,
+) -> _PutOpOutcome:
+    loop = asyncio.get_running_loop()
+    gate = _PutOpGate(loop)
+    try:
+        future = loop.run_in_executor(None, gate.run, func, args)
+    except BaseException as submit_error:
+        if gate.revoke():
+            return _PutOpOutcome(submit_error=submit_error, revoked=True)
+        cancelled = await _wait_gate(gate)
+        result, error = gate.outcome()
+        return _PutOpOutcome(
+            result=result,
+            error=error,
+            submit_error=submit_error,
+            cancelled=cancelled,
+        )
+
+    cancelled = await _wait_put_future_once(future)
+    if cancelled:
+        if revoke_on_cancel and gate.revoke():
+            future.add_done_callback(_consume_put_future)
+            return _PutOpOutcome(cancelled=True, revoked=True)
+        cancelled = await _wait_put_future_complete(future) or cancelled
+        return await _settle_put_future(
+            gate, future, cancelled=cancelled, cancel_first=True
+        )
+    return await _settle_put_future(gate, future, cancelled=False, cancel_first=False)
+
+
+class _PutUpload:
+    """Own one active PUT temp stream between worker hops."""
+
+    def __init__(self, fs_path: Path, stream: _PutStream) -> None:
+        assert stream.status is None
+        assert stream.fd >= 0
+        assert stream.tmp_path is not None
+        self._fs_path = fs_path
+        self._fd = stream.fd
+        self._tmp_path = stream.tmp_path
+        self._target_exists = stream.target_exists
+        self._finished = False
+        self._close_task: asyncio.Future[None] | None = None
+
+    async def write_chunk(self, chunk: bytes, is_last: bool) -> int | None:
+        assert not self._finished and self._close_task is None
+        outcome = await _run_put_op(
+            _put_stream_chunk,
+            (
+                self._fs_path,
+                self._fd,
+                self._tmp_path,
+                chunk,
+                is_last,
+                self._target_exists,
+            ),
+            revoke_on_cancel=True,
+        )
+        if outcome.error is not None or isinstance(outcome.result, int):
+            self._finished = True
+        if outcome.submit_error is not None:
+            raise outcome.submit_error
+        if outcome.cancelled:
+            raise asyncio.CancelledError
+        if outcome.error is not None:
+            raise outcome.error
+        return cast("int | None", outcome.result)
+
+    async def aclose(self) -> None:
+        if self._close_task is None:
+            if self._finished:
+                return
+            self._close_task = asyncio.ensure_future(self._close())
+        close_task = self._close_task
+        cancelled = False
+        while not close_task.done():
+            try:
+                await asyncio.wait({close_task})
+            except asyncio.CancelledError:
+                cancelled = True
+        with suppress(BaseException):
+            close_task.result()
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def _close(self) -> None:
+        try:
+            self._finished = True
+            outcome = await _run_put_op(
+                _put_discard_tmp,
+                (self._fd, self._tmp_path),
+                revoke_on_cancel=False,
+            )
+            if outcome.revoked:
+                logger.warning(
+                    f"PUT discard submit failed, cleaning inline: "
+                    f"{outcome.submit_error}"
+                )
+                _put_discard_tmp(self._fd, self._tmp_path)
+            elif outcome.submit_error is not None or outcome.error is not None:
+                logger.warning(
+                    f"PUT discard failed: " f"{outcome.submit_error or outcome.error}"
+                )
+        except BaseException as exc:
+            logger.warning(f"PUT cleanup failed: {exc}")
 
 
 async def _run_put_start(
     fs_path: Path, first_chunk: bytes, is_last: bool
 ) -> _PutStream:
     """run the PUT start hop with cancellation drainage: the executor
-    item completes even after the await is cancelled, and the reaper
-    discards whatever stream it produced however many cancellations land
-    on the drain (precedent: _run_probe).  A single-chunk body
-    (is_last=True) is self-contained — the write already happened and
-    the completed rename stands, mirroring the atomic buffered write it
-    replaces."""
-    inner_task = asyncio.ensure_future(
-        _put_start_write_async(fs_path, first_chunk, is_last)
+    item completes even after the await is cancelled, and a still-active
+    stream is discarded once through its owner."""
+    outcome = await _run_put_op(
+        _put_start_write,
+        (fs_path, first_chunk, is_last),
+        revoke_on_cancel=False,
     )
-    try:
-        return await asyncio.shield(inner_task)
-    except asyncio.CancelledError:
-
-        def _reap_discard(task: asyncio.Future[_PutStream]) -> None:
-            if task.cancelled() or task.exception() is not None:
-                return
-            stream = task.result()
-            if stream.fd >= 0 and stream.tmp_path is not None:
-                asyncio.get_running_loop().run_in_executor(
-                    None, _put_discard_tmp, stream.fd, stream.tmp_path
-                )
-
-        inner_task.add_done_callback(_reap_discard)
-        with suppress(BaseException):
-            drained = await asyncio.shield(inner_task)
-            if drained.fd >= 0:
-                await asyncio.shield(
-                    _put_discard_tmp_async(drained.fd, drained.tmp_path)
-                )
-        raise
-
-
-async def _discard_stream(stream: _PutStream) -> None:
-    # ensure_future is synchronous: once created the discard work item
-    # can not be cancelled out of the executor queue
-    if stream.tmp_path is None:
-        return
-    discard_task = asyncio.ensure_future(
-        _put_discard_tmp_async(stream.fd, stream.tmp_path)
-    )
-    with suppress(BaseException):
-        await asyncio.shield(discard_task)
+    stream = cast("_PutStream | None", outcome.result)
+    cleanup_cancelled = False
+    if (
+        stream is not None
+        and stream.status is None
+        and stream.fd >= 0
+        and stream.tmp_path is not None
+        and (outcome.submit_error is not None or outcome.cancelled)
+    ):
+        try:
+            await _PutUpload(fs_path, stream).aclose()
+        except asyncio.CancelledError:
+            cleanup_cancelled = True
+    if outcome.submit_error is not None:
+        raise outcome.submit_error
+    if outcome.cancelled or cleanup_cancelled:
+        raise asyncio.CancelledError
+    if outcome.error is not None:
+        raise outcome.error
+    assert stream is not None
+    return stream
 
 
 @dataclass(frozen=True)
@@ -1235,6 +1518,8 @@ class FileSystemProvider(DAVProvider):
         if stream.status is not None:
             return stream.status
 
+        upload = _PutUpload(fs_path, stream)
+        propagating: BaseException | None = None
         try:
             while True:
                 # the http scope only ever yields these two event types
@@ -1243,7 +1528,6 @@ class FileSystemProvider(DAVProvider):
                 )
                 if request_data["type"] == "http.disconnect":
                     # client went away mid-upload — persist nothing
-                    await _discard_stream(stream)
                     return 400
 
                 is_last = not request_data["more_body"]
@@ -1252,25 +1536,18 @@ class FileSystemProvider(DAVProvider):
                     # empty mid-stream event: nothing to write
                     continue
 
-                status = await _put_stream_chunk_async(
-                    fs_path,
-                    stream.fd,
-                    stream.tmp_path,
-                    chunk,
-                    is_last,
-                    stream.target_exists,
-                )
+                status = await upload.write_chunk(chunk, is_last)
                 if status is not None:
-                    stream = _PutStream(status, -1, None, stream.target_exists)
                     return status
-
+        except BaseException as exc:
+            propagating = exc
+            raise
         finally:
-            # task cancellation (or any unexpected exit): close the
-            # descriptor and remove the partial temp — the disconnect
-            # path above already discarded, the fd guard makes this a
-            # no-op there
-            if stream.fd >= 0:
-                await _discard_stream(stream)
+            try:
+                await upload.aclose()
+            except asyncio.CancelledError:
+                if propagating is None:
+                    raise
 
     @staticmethod
     def _copy_dir_depth0(

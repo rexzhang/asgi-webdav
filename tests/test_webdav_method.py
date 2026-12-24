@@ -202,6 +202,7 @@ class SpillThenParkReceive:
     def __init__(self, chunk: bytes) -> None:
         self.chunk = chunk
         self.first_sent = False
+        self.second_receive_started = asyncio.Event()
         self.release_event = asyncio.Event()
 
     async def __call__(self) -> ASGIReceiveEvent:
@@ -214,6 +215,7 @@ class SpillThenParkReceive:
             }
             return event
 
+        self.second_receive_started.set()
         await self.release_event.wait()
         event = {"type": "http.request", "body": b"", "more_body": False}
         return event
@@ -1234,20 +1236,12 @@ async def test_method_put_fs_cancelled_streaming_leaves_no_tmp(
     receive = SpillThenParkReceive(b"x" * (_PUT_MULTI_CHUNK_SIZE + 64 * 1024))
     scope, _ = get_test_scope("PUT", b"", target)
     task = asyncio.create_task(server.handle(scope, receive, fake_send))
-    while not receive.first_sent:
-        await asyncio.sleep(0)
-
-    # wait for the handler to open the temp file, then let it settle
-    # into the parked receive
-    deadline = asyncio.get_running_loop().time() + 5
-    while not list(fs_root.rglob("*.davtmp")):
-        assert asyncio.get_running_loop().time() < deadline, "temp file never appeared"
-        await asyncio.sleep(0.01)
-    await asyncio.sleep(0.05)
+    await asyncio.wait_for(receive.second_receive_started.wait(), 5)
+    assert list(fs_root.rglob("*.davtmp"))
 
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await asyncio.wait_for(task, 5)
 
     assert not list(fs_root.rglob("*.davtmp"))
     scope, recv = get_test_scope("GET", b"", target)

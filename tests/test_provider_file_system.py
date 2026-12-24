@@ -3,7 +3,9 @@ import builtins
 import errno
 import logging
 import os
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -23,7 +25,6 @@ from asgi_webdav.property import DAVProperty, PropfindMode
 from asgi_webdav.provider.file_system import (
     FileSystemProvider,
     _dav_response_body_stream,
-    _discard_stream,
     _FileProbe,
     _load_extra_property,
     _open_tmp_exclusive,
@@ -33,22 +34,77 @@ from asgi_webdav.provider.file_system import (
     _put_precheck,
     _put_start_write,
     _put_stream_chunk,
+    _PutOpGate,
+    _PutOpOutcome,
     _PutPrecheckResult,
     _PutStream,
+    _PutUpload,
     _read_block,
     _run_probe,
+    _run_put_op,
     _run_put_start,
     _stat_open_read_block,
     _stat_open_read_block_async,
     _stat_open_tmp,
     _stat_open_tmp_async,
     _update_extra_property,
+    _wait_put_future_complete,
+    _wake_put_waiters,
     _write_all,
 )
 from asgi_webdav.request import DAVRequest
 from tests.kits.asgi import create_dav_request_object
 
 DAV_FILENAME = "/tmp/test.DAV"
+WAIT_TIMEOUT = 5.0
+WAIT_POLL_INTERVAL = 0.001
+
+
+class _RecordingFuture(asyncio.Future[Any]):
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        super().__init__(loop=loop)
+        self.exception_reads = 0
+        self.cancelled_checks = 0
+
+    def exception(self) -> BaseException | None:
+        self.exception_reads += 1
+        return super().exception()
+
+    def cancelled(self) -> bool:
+        self.cancelled_checks += 1
+        return super().cancelled()
+
+
+async def _wait_until(
+    predicate: Callable[[], bool], timeout: float = WAIT_TIMEOUT
+) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        assert loop.time() < deadline
+        await asyncio.sleep(WAIT_POLL_INTERVAL)
+
+
+async def _finish_task_quietly(task: asyncio.Task[Any]) -> None:
+    if not task.done():
+        task.cancel()
+    try:
+        await asyncio.wait_for(task, WAIT_TIMEOUT)
+    except BaseException:
+        pass
+
+
+@pytest.fixture
+def closed(mocker: MockerFixture) -> list[int]:
+    tracked: list[int] = []
+    real_close = os.close
+
+    def tracking_close(fd: int) -> None:
+        tracked.append(fd)
+        real_close(fd)
+
+    mocker.patch("os.close", side_effect=tracking_close)
+    return tracked
 
 
 @pytest.mark.asyncio
@@ -1183,54 +1239,117 @@ def test_put_start_write_write_failure_self_heals(
     assert not list(tmp_path.glob("*.davtmp"))
 
 
-def test_put_stream_chunk_failure_self_heals_and_maps(tmp_path: Path) -> None:
+@pytest.mark.parametrize("is_last", [False, True])
+def test_put_stream_chunk_failure_self_heals_and_maps(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int], is_last: bool
+) -> None:
     target = tmp_path / "c.bin"
+    target.write_bytes(b"original")
     stream = _put_start_write(target, b"p1-", False)
     assert stream.status is None and stream.tmp_path is not None
 
-    # break the descriptor: the next write fails and the worker must
-    # clean up (close + remove) and answer the mapped status
-    os.close(stream.fd)
+    mocker.patch("os.write", side_effect=OSError(errno.ENOSPC, "no space"))
     status = _put_stream_chunk(
-        target, stream.fd, stream.tmp_path, b"x", False, stream.target_exists
+        target, stream.fd, stream.tmp_path, b"x", is_last, stream.target_exists
     )
 
-    assert status == 500
+    assert status == 507
+    assert closed == [stream.fd]
+    assert target.read_bytes() == b"original"
     assert not list(tmp_path.glob("*.davtmp"))
 
 
-def test_put_discard_tmp_idempotent(tmp_path: Path) -> None:
-    stream = _put_start_write(tmp_path / "d.bin", b"x", False)
-    assert stream.fd >= 0 and stream.tmp_path is not None
+def test_put_discard_tmp_close_failure_still_unlinks(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    target = tmp_path / "discard.bin"
+    stream = _put_start_write(target, b"p1-", False)
+    assert stream.tmp_path is not None
+    closed: list[int] = []
+    real_close = os.close
+
+    def failing_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+        raise OSError(errno.EIO, "close failed")
+
+    mocker.patch("os.close", side_effect=failing_close)
 
     _put_discard_tmp(stream.fd, stream.tmp_path)
-    _put_discard_tmp(stream.fd, stream.tmp_path)
 
+    assert closed == [stream.fd]
+    assert not stream.tmp_path.exists()
     assert not list(tmp_path.glob("*.davtmp"))
 
 
 @pytest.mark.asyncio
-async def test_put_start_cancel_discards_stream(
+async def test_put_upload_close_idempotent_single_close(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "d.bin"
+    stream = _put_start_write(target, b"x", False)
+    upload = _PutUpload(target, stream)
+    await upload.aclose()
+    await upload.aclose()
+
+    assert closed == [stream.fd]
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_upload_terminal_write_no_cleanup_task(
     tmp_path: Path, mocker: MockerFixture
+) -> None:
+    target = tmp_path / "final.bin"
+    stream = _put_start_write(target, b"part1-", False)
+    upload = _PutUpload(target, stream)
+    discard = mocker.patch(
+        "asgi_webdav.provider.file_system._put_discard_tmp",
+        side_effect=AssertionError("discard must not run"),
+    )
+
+    status = await upload.write_chunk(b"part2", True)
+    assert status == 201
+    assert upload._close_task is None
+    await upload.aclose()
+    assert upload._close_task is None
+    assert target.read_bytes() == b"part1-part2"
+    discard.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_put_start_cancel_discards_stream(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
 ) -> None:
     target = tmp_path / "c.bin"
     target.write_bytes(b"keep")
-    real = _put_start_write
+    real_start = _put_start_write
+    started = threading.Event()
+    release = threading.Event()
 
-    async def slow_start(*args: Any) -> _PutStream:
-        await asyncio.sleep(0.05)
-        return real(*args)
+    def blocking_start(*args: Any) -> _PutStream:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return real_start(*args)
 
     mocker.patch(
-        "asgi_webdav.provider.file_system._put_start_write_async",
-        side_effect=slow_start,
+        "asgi_webdav.provider.file_system._put_start_write",
+        side_effect=blocking_start,
     )
-    task = asyncio.ensure_future(_run_put_start(target, b"partial-", False))
-    await asyncio.sleep(0.01)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    task = asyncio.create_task(_run_put_start(target, b"partial-", False))
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(task)
 
+    assert len(closed) == 1
     assert not list(tmp_path.glob("*.davtmp"))
     assert target.read_bytes() == b"keep"
 
@@ -1240,25 +1359,33 @@ async def test_put_start_second_cancellation_still_discards(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
     target = tmp_path / "c2.bin"
-    real = _put_start_write
+    real_start = _put_start_write
+    started = threading.Event()
+    release = threading.Event()
 
-    async def slow_start(*args: Any) -> _PutStream:
-        await asyncio.sleep(0.05)
-        return real(*args)
+    def blocking_start(*args: Any) -> _PutStream:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return real_start(*args)
 
     mocker.patch(
-        "asgi_webdav.provider.file_system._put_start_write_async",
-        side_effect=slow_start,
+        "asgi_webdav.provider.file_system._put_start_write",
+        side_effect=blocking_start,
     )
-    task = asyncio.ensure_future(_run_put_start(target, b"partial-", False))
-    await asyncio.sleep(0.01)
-    task.cancel()  # first delivery — the drain begins
-    await asyncio.sleep(0.005)
-    task.cancel()  # second delivery lands inside the drain
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    task = asyncio.create_task(_run_put_start(target, b"partial-", False))
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(task)
 
-    await asyncio.sleep(0.08)  # let the hop finish under the reaper
     assert not list(tmp_path.glob("*.davtmp"))
 
 
@@ -1266,35 +1393,40 @@ async def test_put_start_second_cancellation_still_discards(
 async def test_put_start_single_chunk_cancel_self_contained(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    # a single-chunk probe finishes inside the hop: cancellation after
-    # completion leaves the renamed file standing (parity with the
-    # buffered write it replaces)
     target = tmp_path / "s.bin"
-    real = _put_start_write
+    real_start = _put_start_write
+    started = threading.Event()
+    release = threading.Event()
 
-    async def slow_start(*args: Any) -> _PutStream:
-        await asyncio.sleep(0.05)
-        return real(*args)
+    def blocking_start(*args: Any) -> _PutStream:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return real_start(*args)
 
     mocker.patch(
-        "asgi_webdav.provider.file_system._put_start_write_async",
-        side_effect=slow_start,
+        "asgi_webdav.provider.file_system._put_start_write",
+        side_effect=blocking_start,
     )
-    task = asyncio.ensure_future(_run_put_start(target, b"final", True))
-    await asyncio.sleep(0.01)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    task = asyncio.create_task(_run_put_start(target, b"final", True))
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(task)
 
-    await asyncio.sleep(0.08)  # let the hop finish
     assert target.read_bytes() == b"final"
+    assert not list(tmp_path.glob("*.davtmp"))
 
 
 def test_put_start_write_base_exception_self_heals(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    # a non-OSError failure inside the worker still cleans up before
-    # propagating
     mocker.patch("os.write", side_effect=KeyboardInterrupt)
 
     with pytest.raises(KeyboardInterrupt):
@@ -1303,33 +1435,1273 @@ def test_put_start_write_base_exception_self_heals(
     assert not list(tmp_path.glob("*.davtmp"))
 
 
+def test_put_stream_chunk_base_exception_self_heals(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "k2.bin"
+    stream = _put_start_write(target, b"p1-", False)
+    assert stream.status is None and stream.tmp_path is not None
+    mocker.patch("os.write", side_effect=KeyboardInterrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        _put_stream_chunk(
+            target, stream.fd, stream.tmp_path, b"x", False, stream.target_exists
+        )
+
+    assert closed == [stream.fd]
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
 @pytest.mark.asyncio
 async def test_put_start_cancel_with_failing_worker(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "x.bin"
+    started = threading.Event()
+    release = threading.Event()
+
+    def failing_write(fd: int, content: bytes) -> None:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        raise KeyboardInterrupt
+
+    mocker.patch("os.write", side_effect=failing_write)
+    task = asyncio.create_task(_run_put_start(target, b"b", False))
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(task)
+
+    assert len(closed) == 1
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+def test_put_start_replace_failure_closes_once(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "rep.bin"
+    mocker.patch("os.replace", side_effect=OSError(errno.EIO, "replace failed"))
+
+    stream = _put_start_write(target, b"body", True)
+
+    assert stream.status == 500
+    assert len(closed) == 1
+    assert not target.exists()
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+def test_put_stream_chunk_replace_failure_closes_once(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "rep2.bin"
+    stream = _put_start_write(target, b"p1-", False)
+    assert stream.status is None and stream.tmp_path is not None
+    mocker.patch("os.replace", side_effect=OSError(errno.EIO, "replace failed"))
+
+    status = _put_stream_chunk(
+        target, stream.fd, stream.tmp_path, b"p2", True, stream.target_exists
+    )
+
+    assert status == 500
+    assert closed == [stream.fd]
+    assert not target.exists()
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+def test_put_start_close_failure_skips_replace(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:
-    # cancel during a start hop whose worker fails: the reaper sees the
-    # exception and takes no discard action
-    async def slow_fail(*args: Any) -> _PutStream:
-        await asyncio.sleep(0.05)
-        raise OSError(errno.ENOENT, "gone")
+    target = tmp_path / "close.bin"
+    closed: list[int] = []
+    real_close = os.close
 
-    mocker.patch(
-        "asgi_webdav.provider.file_system._put_start_write_async",
-        side_effect=slow_fail,
+    def failing_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+        raise OSError(errno.EIO, "close failed")
+
+    mocker.patch("os.close", side_effect=failing_close)
+    replace = mocker.patch("os.replace")
+
+    stream = _put_start_write(target, b"body", True)
+
+    assert stream.status == 500
+    assert len(closed) == 1
+    replace.assert_not_called()
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+def test_put_stream_chunk_close_failure_skips_replace(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    target = tmp_path / "close2.bin"
+    stream = _put_start_write(target, b"p1-", False)
+    assert stream.status is None and stream.tmp_path is not None
+    closed: list[int] = []
+    real_close = os.close
+
+    def failing_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+        raise OSError(errno.EIO, "close failed")
+
+    mocker.patch("os.close", side_effect=failing_close)
+    replace = mocker.patch("os.replace")
+
+    status = _put_stream_chunk(
+        target, stream.fd, stream.tmp_path, b"p2", True, stream.target_exists
     )
-    task = asyncio.ensure_future(_run_put_start(tmp_path / "x.bin", b"b", False))
-    await asyncio.sleep(0.01)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
 
-    await asyncio.sleep(0.08)  # let the hop finish under the reaper
+    assert status == 500
+    assert closed == [stream.fd]
+    replace.assert_not_called()
+    assert not list(tmp_path.glob("*.davtmp"))
 
 
 @pytest.mark.asyncio
-async def test_discard_stream_finished_stream_noop(tmp_path: Path) -> None:
-    # a finished/failed stream (tmp_path None) has nothing to discard
-    await _discard_stream(_PutStream(500, -1, None, False))
+async def test_wake_put_waiters_skips_done() -> None:
+    waiter = asyncio.get_running_loop().create_future()
+    waiter.set_result(None)
+    _wake_put_waiters([waiter])
+
+
+@pytest.mark.asyncio
+async def test_put_op_sync_submit_error_revokes(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+    called: list[int] = []
+
+    def fail_submit(*args: Any, **kwargs: Any) -> asyncio.Future[Any]:
+        raise RuntimeError("submit boom")
+
+    def worker() -> int:
+        called.append(1)
+        return 7
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fail_submit)
+    outcome = await _run_put_op(worker, (), revoke_on_cancel=False)
+
+    assert outcome.revoked
+    assert isinstance(outcome.submit_error, RuntimeError)
+    assert not called
+
+
+@pytest.mark.asyncio
+async def test_put_op_sync_submit_error_revokes_captured_callable(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+    called: list[int] = []
+    captured: list[tuple[Callable[..., Any], Callable[..., Any], tuple[Any, ...]]] = []
+
+    def worker() -> int:
+        called.append(1)
+        return 7
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        captured.append((gate_run, func, args))
+        raise RuntimeError("submit boom")
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    outcome = await _run_put_op(worker, (), revoke_on_cancel=False)
+
+    assert outcome.revoked
+    assert isinstance(outcome.submit_error, RuntimeError)
+    gate_run, func, args = captured[0]
+    gate_run(func, args)
+    assert not called
+
+
+@pytest.mark.asyncio
+async def test_put_op_sync_submit_error_after_claim(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        gate_run(func, args)
+        raise RuntimeError("submit boom")
+
+    def worker(value: int) -> int:
+        return value + 1
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    outcome = await _run_put_op(worker, (41,), revoke_on_cancel=False)
+
+    assert outcome.result == 42
+    assert isinstance(outcome.submit_error, RuntimeError)
+    assert not outcome.revoked
+
+
+@pytest.mark.asyncio
+async def test_put_op_sync_submit_error_waits_claimed_worker(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+    started = threading.Event()
+    release = threading.Event()
+    threads: list[threading.Thread] = []
+
+    def worker(value: int) -> int:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return value + 1
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        thread = threading.Thread(target=gate_run, args=(func, args))
+        thread.start()
+        threads.append(thread)
+        assert started.wait(WAIT_TIMEOUT)
+        raise RuntimeError("submit boom")
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    status_task = asyncio.create_task(
+        _run_put_op(worker, (41,), revoke_on_cancel=False)
+    )
+    try:
+        await asyncio.sleep(0)
+        release.set()
+        outcome = await asyncio.wait_for(status_task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(status_task)
+        for thread in threads:
+            thread.join(timeout=WAIT_TIMEOUT)
+
+    assert outcome.result == 42
+    assert isinstance(outcome.submit_error, RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_put_op_sync_submit_error_wait_cancelled(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+    started = threading.Event()
+    release = threading.Event()
+    threads: list[threading.Thread] = []
+
+    def worker(value: int) -> int:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return value + 1
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        thread = threading.Thread(target=gate_run, args=(func, args))
+        thread.start()
+        threads.append(thread)
+        assert started.wait(WAIT_TIMEOUT)
+        raise RuntimeError("submit boom")
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    status_task = asyncio.create_task(
+        _run_put_op(worker, (41,), revoke_on_cancel=False)
+    )
+    try:
+        await asyncio.sleep(0)
+        status_task.cancel()
+        await asyncio.sleep(0)
+        assert not status_task.done()
+        release.set()
+        outcome = await asyncio.wait_for(status_task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(status_task)
+        for thread in threads:
+            thread.join(timeout=WAIT_TIMEOUT)
+
+    assert outcome.cancelled
+    assert outcome.result == 42
+    assert isinstance(outcome.submit_error, RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_put_op_future_error_revokes_unclaimed(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+
+    def fake_run_in_executor(*args: Any) -> asyncio.Future[Any]:
+        future: asyncio.Future[Any] = loop.create_future()
+        future.set_exception(RuntimeError("bridge error"))
+        return future
+
+    def worker() -> int:
+        return 1
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    outcome = await _run_put_op(worker, (), revoke_on_cancel=False)
+
+    assert outcome.revoked
+    assert isinstance(outcome.submit_error, RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_put_op_future_cancelled_revokes_unclaimed(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+
+    def fake_run_in_executor(*args: Any) -> asyncio.Future[Any]:
+        future: asyncio.Future[Any] = loop.create_future()
+        future.cancel()
+        return future
+
+    def worker() -> int:
+        return 1
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    outcome = await _run_put_op(worker, (), revoke_on_cancel=False)
+
+    assert outcome.revoked
+    assert isinstance(outcome.submit_error, asyncio.CancelledError)
+
+
+@pytest.mark.asyncio
+async def test_put_op_future_error_after_worker_done(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        gate_run(func, args)
+        future: asyncio.Future[Any] = loop.create_future()
+        future.set_exception(RuntimeError("bridge error"))
+        return future
+
+    def worker() -> int:
+        return 7
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    outcome = await _run_put_op(worker, (), revoke_on_cancel=False)
+
+    assert outcome.result == 7
+    assert isinstance(outcome.submit_error, RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_put_op_future_error_waits_claimed_worker(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+    started = threading.Event()
+    release = threading.Event()
+    threads: list[threading.Thread] = []
+
+    def worker(value: int) -> int:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return value + 1
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        thread = threading.Thread(target=gate_run, args=(func, args))
+        thread.start()
+        threads.append(thread)
+        assert started.wait(WAIT_TIMEOUT)
+        future: asyncio.Future[Any] = loop.create_future()
+        future.set_exception(RuntimeError("bridge error"))
+        return future
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    status_task = asyncio.create_task(_run_put_op(worker, (5,), revoke_on_cancel=False))
+    try:
+        await asyncio.sleep(0)
+        release.set()
+        outcome = await asyncio.wait_for(status_task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(status_task)
+        for thread in threads:
+            thread.join(timeout=WAIT_TIMEOUT)
+
+    assert outcome.result == 6
+    assert isinstance(outcome.submit_error, RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_put_op_worker_error_propagates(
+    mocker: MockerFixture,
+) -> None:
+    def worker() -> int:
+        raise RuntimeError("worker error")
+
+    outcome = await _run_put_op(worker, (), revoke_on_cancel=False)
+
+    assert isinstance(outcome.error, RuntimeError)
+    assert outcome.submit_error is None
+
+
+@pytest.mark.asyncio
+async def test_put_op_cancel_revokes_queued(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+    captured: list[
+        tuple[
+            Callable[..., Any],
+            Callable[..., Any],
+            tuple[Any, ...],
+            asyncio.Future[Any],
+        ]
+    ] = []
+    called: list[int] = []
+
+    def worker() -> None:
+        called.append(1)
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        future: asyncio.Future[Any] = loop.create_future()
+        captured.append((gate_run, func, args, future))
+        return future
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    task = asyncio.create_task(_run_put_op(worker, (), revoke_on_cancel=True))
+    future: asyncio.Future[Any] | None = None
+    try:
+        await _wait_until(lambda: bool(captured))
+        task.cancel()
+        outcome = await asyncio.wait_for(task, WAIT_TIMEOUT)
+        assert outcome.cancelled and outcome.revoked
+        gate_run, func, args, future = captured[0]
+        sentinel = gate_run(func, args)
+        assert not called
+        future.set_result(sentinel)
+        await asyncio.sleep(0)
+    finally:
+        if future is None and captured:
+            future = captured[0][3]
+        if future is not None and not future.done():
+            future.cancel()
+        await _finish_task_quietly(task)
+
+
+@pytest.mark.asyncio
+async def test_put_op_cancel_waits_claimed_worker() -> None:
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+
+    def worker() -> str:
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(WAIT_TIMEOUT)
+        return "done"
+
+    task = asyncio.create_task(_run_put_op(worker, (), revoke_on_cancel=True))
+    try:
+        await asyncio.wait_for(started.wait(), WAIT_TIMEOUT)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        outcome = await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(task)
+
+    assert outcome.cancelled and not outcome.revoked
+    assert outcome.result == "done"
+    assert outcome.error is None
+
+
+@pytest.mark.asyncio
+async def test_put_op_cancel_revoked_future_exception_consumed(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+    captured: list[
+        tuple[
+            Callable[..., Any],
+            Callable[..., Any],
+            tuple[Any, ...],
+            _RecordingFuture,
+        ]
+    ] = []
+    called: list[int] = []
+
+    def worker() -> None:
+        called.append(1)
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        future = _RecordingFuture(loop)
+        captured.append((gate_run, func, args, future))
+        return future
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    task = asyncio.create_task(_run_put_op(worker, (), revoke_on_cancel=True))
+    try:
+        await _wait_until(lambda: bool(captured))
+        task.cancel()
+        outcome = await asyncio.wait_for(task, WAIT_TIMEOUT)
+        assert outcome.cancelled and outcome.revoked
+        assert outcome.submit_error is None
+        gate_run, func, args, future = captured[0]
+        gate_run(func, args)
+        assert not called
+        assert future.exception_reads == 0
+        future.set_exception(RuntimeError("bridge error"))
+        await asyncio.sleep(0)
+        assert future.exception_reads == 1
+    finally:
+        if captured and not captured[0][3].done():
+            captured[0][3].cancel()
+            await asyncio.sleep(0)
+        await _finish_task_quietly(task)
+
+
+@pytest.mark.asyncio
+async def test_put_op_cancel_revoked_future_cancel_consumed(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+    captured: list[
+        tuple[
+            Callable[..., Any],
+            Callable[..., Any],
+            tuple[Any, ...],
+            _RecordingFuture,
+        ]
+    ] = []
+    called: list[int] = []
+    handled: list[dict[str, Any]] = []
+
+    def worker() -> None:
+        called.append(1)
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        future = _RecordingFuture(loop)
+        captured.append((gate_run, func, args, future))
+        return future
+
+    def exception_handler(
+        _loop: asyncio.AbstractEventLoop, context: dict[str, Any]
+    ) -> None:
+        handled.append(context)
+
+    old_handler = loop.get_exception_handler()
+    loop.set_exception_handler(exception_handler)
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    task = asyncio.create_task(_run_put_op(worker, (), revoke_on_cancel=True))
+    try:
+        await _wait_until(lambda: bool(captured))
+        task.cancel()
+        outcome = await asyncio.wait_for(task, WAIT_TIMEOUT)
+        assert outcome.cancelled and outcome.revoked
+        gate_run, func, args, future = captured[0]
+        gate_run(func, args)
+        assert not called
+        future.cancel()
+        await asyncio.sleep(0)
+        assert future.cancelled_checks >= 1
+        assert handled == []
+    finally:
+        loop.set_exception_handler(old_handler)
+        if captured and not captured[0][3].done():
+            captured[0][3].cancel()
+            await asyncio.sleep(0)
+        await _finish_task_quietly(task)
+
+
+@pytest.mark.asyncio
+async def test_put_op_future_error_wait_cancelled(
+    mocker: MockerFixture,
+) -> None:
+    loop = asyncio.get_running_loop()
+    started = threading.Event()
+    release = threading.Event()
+    threads: list[threading.Thread] = []
+    waiter_started = asyncio.Event()
+    real_add_waiter = _PutOpGate.add_waiter
+
+    def tracking_add_waiter(gate: _PutOpGate) -> asyncio.Future[None] | None:
+        waiter_started.set()
+        return real_add_waiter(gate)
+
+    def worker(value: int) -> int:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return value + 1
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        thread = threading.Thread(target=gate_run, args=(func, args))
+        thread.start()
+        threads.append(thread)
+        assert started.wait(WAIT_TIMEOUT)
+        future: asyncio.Future[Any] = loop.create_future()
+        future.set_exception(RuntimeError("bridge error"))
+        return future
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    mocker.patch.object(_PutOpGate, "add_waiter", new=tracking_add_waiter)
+    status_task = asyncio.create_task(
+        _run_put_op(worker, (41,), revoke_on_cancel=False)
+    )
+    try:
+        await asyncio.wait_for(waiter_started.wait(), WAIT_TIMEOUT)
+        status_task.cancel()
+        await asyncio.sleep(0)
+        assert not status_task.done()
+        release.set()
+        outcome = await asyncio.wait_for(status_task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(status_task)
+        for thread in threads:
+            thread.join(timeout=WAIT_TIMEOUT)
+
+    assert outcome.cancelled
+    assert outcome.result == 42
+    assert isinstance(outcome.submit_error, RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_put_start_cancel_then_bridge_error_discards_stream(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "cancel-bridge.bin"
+    target.write_bytes(b"original")
+    real_start = _put_start_write
+    started = threading.Event()
+    release = threading.Event()
+    threads: list[threading.Thread] = []
+    loop = asyncio.get_running_loop()
+    captured: list[_RecordingFuture] = []
+    real_run_in_executor = loop.run_in_executor
+    wait_complete_entered = asyncio.Event()
+    real_wait_complete = _wait_put_future_complete
+    gate_wait_started = asyncio.Event()
+    real_add_waiter = _PutOpGate.add_waiter
+
+    def tracking_add_waiter(gate: _PutOpGate) -> asyncio.Future[None] | None:
+        gate_wait_started.set()
+        return real_add_waiter(gate)
+
+    def blocking_start(*args: Any) -> _PutStream:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return real_start(*args)
+
+    async def tracking_wait_complete(future: asyncio.Future[Any]) -> bool:
+        wait_complete_entered.set()
+        return await real_wait_complete(future)
+
+    def fake_run_in_executor(
+        executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        if captured:
+            return real_run_in_executor(executor, gate_run, func, args)
+        future = _RecordingFuture(loop)
+        captured.append(future)
+        thread = threading.Thread(target=gate_run, args=(func, args))
+        thread.start()
+        threads.append(thread)
+        return future
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._put_start_write",
+        side_effect=blocking_start,
+    )
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    mocker.patch.object(_PutOpGate, "add_waiter", new=tracking_add_waiter)
+    mocker.patch(
+        "asgi_webdav.provider.file_system._wait_put_future_complete",
+        new=tracking_wait_complete,
+    )
+    task = asyncio.create_task(_run_put_start(target, b"partial-", False))
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.wait_for(wait_complete_entered.wait(), WAIT_TIMEOUT)
+        assert not task.done()
+        captured[0].set_exception(RuntimeError("bridge error"))
+        await _wait_until(lambda: gate_wait_started.is_set() or task.done())
+        assert gate_wait_started.is_set()
+        assert not task.done()
+        assert not closed
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        if captured and not captured[0].done():
+            captured[0].set_exception(RuntimeError("test cleanup"))
+        await _finish_task_quietly(task)
+        for thread in threads:
+            thread.join(timeout=WAIT_TIMEOUT)
+
+    assert len(closed) == 1
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_start_cancel_then_bridge_error_revokes_unclaimed(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "cancel-unclaimed.bin"
+    loop = asyncio.get_running_loop()
+    real_run_in_executor = loop.run_in_executor
+    captured: list[
+        tuple[
+            Callable[..., Any],
+            Callable[..., Any],
+            tuple[Any, ...],
+            _RecordingFuture,
+        ]
+    ] = []
+    wait_complete_entered = asyncio.Event()
+    real_wait_complete = _wait_put_future_complete
+
+    async def tracking_wait_complete(future: asyncio.Future[Any]) -> bool:
+        wait_complete_entered.set()
+        return await real_wait_complete(future)
+
+    def fake_run_in_executor(
+        executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        if captured:
+            return real_run_in_executor(executor, gate_run, func, args)
+        future = _RecordingFuture(loop)
+        captured.append((gate_run, func, args, future))
+        return future
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    mocker.patch(
+        "asgi_webdav.provider.file_system._wait_put_future_complete",
+        new=tracking_wait_complete,
+    )
+    task = asyncio.create_task(_run_put_start(target, b"partial-", False))
+    try:
+        await _wait_until(lambda: bool(captured))
+        task.cancel()
+        await asyncio.wait_for(wait_complete_entered.wait(), WAIT_TIMEOUT)
+        captured[0][3].set_exception(RuntimeError("bridge error"))
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        if captured and not captured[0][3].done():
+            captured[0][3].set_exception(RuntimeError("test cleanup"))
+        await _finish_task_quietly(task)
+
+    assert not target.exists()
+    assert not closed
+    gate_run, func, args, _future = captured[0]
+    gate_run(func, args)
+    assert not target.exists()
+    assert not closed
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+async def _run_cancel_then_bridge_error_chunk(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    closed: list[int],
+    *,
+    is_last: bool,
+) -> tuple[Path, _PutUpload, bool]:
+    target = tmp_path / "cancel-chunk.bin"
+    target.write_bytes(b"original")
+    stream = _put_start_write(target, b"p1-", False)
+    assert stream.status is None and stream.tmp_path is not None
+    upload = _PutUpload(target, stream)
+    real_chunk = _put_stream_chunk
+    started = threading.Event()
+    release = threading.Event()
+    threads: list[threading.Thread] = []
+    loop = asyncio.get_running_loop()
+    captured: list[_RecordingFuture] = []
+    real_run_in_executor = loop.run_in_executor
+    wait_complete_entered = asyncio.Event()
+    real_wait_complete = _wait_put_future_complete
+    gate_wait_started = asyncio.Event()
+    real_add_waiter = _PutOpGate.add_waiter
+
+    def tracking_add_waiter(gate: _PutOpGate) -> asyncio.Future[None] | None:
+        gate_wait_started.set()
+        return real_add_waiter(gate)
+
+    def blocking_chunk(*args: Any) -> int | None:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return real_chunk(*args)
+
+    async def tracking_wait_complete(future: asyncio.Future[Any]) -> bool:
+        wait_complete_entered.set()
+        return await real_wait_complete(future)
+
+    def fake_run_in_executor(
+        executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        if captured:
+            return real_run_in_executor(executor, gate_run, func, args)
+        future = _RecordingFuture(loop)
+        captured.append(future)
+        thread = threading.Thread(target=gate_run, args=(func, args))
+        thread.start()
+        threads.append(thread)
+        return future
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._put_stream_chunk",
+        side_effect=blocking_chunk,
+    )
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    mocker.patch.object(_PutOpGate, "add_waiter", new=tracking_add_waiter)
+    mocker.patch(
+        "asgi_webdav.provider.file_system._wait_put_future_complete",
+        new=tracking_wait_complete,
+    )
+    task = asyncio.create_task(upload.write_chunk(b"p2", is_last))
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.wait_for(wait_complete_entered.wait(), WAIT_TIMEOUT)
+        assert not task.done()
+        captured[0].set_exception(RuntimeError("bridge error"))
+        await _wait_until(lambda: gate_wait_started.is_set() or task.done())
+        assert gate_wait_started.is_set()
+        assert not task.done()
+        assert not closed
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+        finished_before_close = upload._finished
+        await upload.aclose()
+    finally:
+        release.set()
+        if captured and not captured[0].done():
+            captured[0].set_exception(RuntimeError("test cleanup"))
+        await _finish_task_quietly(task)
+        for thread in threads:
+            thread.join(timeout=WAIT_TIMEOUT)
+        with suppress(BaseException):
+            await upload.aclose()
+
+    return target, upload, finished_before_close
+
+
+@pytest.mark.asyncio
+async def test_put_upload_cancel_then_bridge_error_nonfinal_discards(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target, _upload, finished_before_close = await _run_cancel_then_bridge_error_chunk(
+        tmp_path, mocker, closed, is_last=False
+    )
+
+    assert not finished_before_close
+    assert len(closed) == 1
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_upload_cancel_then_bridge_error_final_commits(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target, _upload, finished_before_close = await _run_cancel_then_bridge_error_chunk(
+        tmp_path, mocker, closed, is_last=True
+    )
+
+    assert finished_before_close
+    assert len(closed) == 1
+    assert target.read_bytes() == b"p1-p2"
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_upload_write_chunk_nonfinal_then_close(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "nf.bin"
+    stream = _put_start_write(target, b"p1-", False)
+    upload = _PutUpload(target, stream)
+
+    assert await upload.write_chunk(b"p2-", False) is None
+    assert not upload._finished
+    await upload.aclose()
+
+    assert not list(tmp_path.glob("*.davtmp"))
+    assert not target.exists()
+
+
+@pytest.mark.asyncio
+async def test_put_upload_cancel_revoked_final_chunk_preserves_target(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    target = tmp_path / "revoked.bin"
+    target.write_bytes(b"original")
+    stream = _put_start_write(target, b"new-", False)
+    upload = _PutUpload(target, stream)
+    loop = asyncio.get_running_loop()
+    real_run_in_executor = loop.run_in_executor
+    captured: list[
+        tuple[
+            Callable[..., Any],
+            Callable[..., Any],
+            tuple[Any, ...],
+            asyncio.Future[Any],
+        ]
+    ] = []
+
+    def fake_run_in_executor(
+        executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        if captured:
+            return real_run_in_executor(executor, gate_run, func, args)
+        future: asyncio.Future[Any] = loop.create_future()
+        captured.append((gate_run, func, args, future))
+        return future
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+    task = asyncio.create_task(upload.write_chunk(b"final", True))
+    future: asyncio.Future[Any] | None = None
+    try:
+        await _wait_until(lambda: bool(captured))
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+        assert not upload._finished
+        gate_run, func, args, future = captured[0]
+        sentinel = gate_run(func, args)
+        assert target.read_bytes() == b"original"
+        future.set_result(sentinel)
+        await asyncio.sleep(0)
+        await upload.aclose()
+    finally:
+        if future is None and captured:
+            future = captured[0][3]
+        if future is not None and not future.done():
+            future.cancel()
+        await _finish_task_quietly(task)
+        with suppress(BaseException):
+            await upload.aclose()
+
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_upload_write_chunk_worker_error(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "we.bin"
+    stream = _put_start_write(target, b"p1-", False)
+    upload = _PutUpload(target, stream)
+    mocker.patch("os.write", side_effect=KeyboardInterrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        await upload.write_chunk(b"x", False)
+
+    assert upload._finished
+    await upload.aclose()
+    assert closed == [stream.fd]
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_upload_write_chunk_submit_error_active(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    target = tmp_path / "se.bin"
+    stream = _put_start_write(target, b"p1-", False)
+    upload = _PutUpload(target, stream)
+    loop = asyncio.get_running_loop()
+
+    def fail_submit(*args: Any, **kwargs: Any) -> asyncio.Future[Any]:
+        raise RuntimeError("submit boom")
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fail_submit)
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(RuntimeError):
+            await upload.write_chunk(b"x", False)
+        assert not upload._finished
+        await upload.aclose()
+
+    assert "PUT discard submit failed" in caplog.text
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_upload_write_chunk_submit_error_final_commits(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "sf.bin"
+    stream = _put_start_write(target, b"p1-", False)
+    upload = _PutUpload(target, stream)
+    loop = asyncio.get_running_loop()
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        gate_run(func, args)
+        future: asyncio.Future[Any] = loop.create_future()
+        future.set_exception(RuntimeError("bridge error"))
+        return future
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+
+    with pytest.raises(RuntimeError):
+        await upload.write_chunk(b"p2", True)
+
+    assert upload._finished
+    await upload.aclose()
+    assert closed == [stream.fd]
+    assert target.read_bytes() == b"p1-p2"
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_upload_aclose_cancel_waits_single_cleanup(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "ac.bin"
+    stream = _put_start_write(target, b"x", False)
+    upload = _PutUpload(target, stream)
+    real_discard = _put_discard_tmp
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_discard(fd: int, tmp_path_value: Path) -> None:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        real_discard(fd, tmp_path_value)
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._put_discard_tmp",
+        side_effect=blocking_discard,
+    )
+    task = asyncio.create_task(upload.aclose())
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(task)
+
+    assert closed == [stream.fd]
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_upload_close_logs_discard_error(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    target = tmp_path / "le.bin"
+    stream = _put_start_write(target, b"x", False)
+    upload = _PutUpload(target, stream)
+
+    async def fake_run_put_op(*args: Any, **kwargs: Any) -> _PutOpOutcome:
+        return _PutOpOutcome(submit_error=RuntimeError("discard failed"))
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._run_put_op",
+        side_effect=fake_run_put_op,
+    )
+    try:
+        with caplog.at_level(logging.WARNING):
+            await upload.aclose()
+    finally:
+        os.close(stream.fd)
+        if stream.tmp_path is not None:
+            stream.tmp_path.unlink(missing_ok=True)
+
+    assert "PUT discard failed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_put_upload_close_logs_unexpected_error(
+    tmp_path: Path, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    target = tmp_path / "lue.bin"
+    stream = _put_start_write(target, b"x", False)
+    upload = _PutUpload(target, stream)
+
+    async def raising_run_put_op(*args: Any, **kwargs: Any) -> _PutOpOutcome:
+        raise RuntimeError("cleanup boom")
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._run_put_op",
+        side_effect=raising_run_put_op,
+    )
+    try:
+        with caplog.at_level(logging.WARNING):
+            await upload.aclose()
+    finally:
+        os.close(stream.fd)
+        if stream.tmp_path is not None:
+            stream.tmp_path.unlink(missing_ok=True)
+
+    assert "PUT cleanup failed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_put_start_submit_error_active_discards(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    target = tmp_path / "se2.bin"
+    loop = asyncio.get_running_loop()
+
+    def fake_run_in_executor(
+        _executor: Any,
+        gate_run: Callable[..., Any],
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> asyncio.Future[Any]:
+        gate_run(func, args)
+        future: asyncio.Future[Any] = loop.create_future()
+        future.set_exception(RuntimeError("bridge error"))
+        return future
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor)
+
+    with pytest.raises(RuntimeError):
+        await _run_put_start(target, b"partial", False)
+
+    assert len(closed) == 1
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_start_worker_error_propagates(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    mocker.patch("os.write", side_effect=KeyboardInterrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        await _run_put_start(tmp_path / "we2.bin", b"partial", False)
+
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_put_start_second_cancel_during_cleanup(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    target = tmp_path / "cc.bin"
+    real_start = _put_start_write
+    start_started = threading.Event()
+    start_release = threading.Event()
+    real_discard = _put_discard_tmp
+    discard_started = threading.Event()
+    discard_release = threading.Event()
+
+    def blocking_start(*args: Any) -> _PutStream:
+        start_started.set()
+        assert start_release.wait(WAIT_TIMEOUT)
+        return real_start(*args)
+
+    def blocking_discard(fd: int, tmp_path_value: Path) -> None:
+        discard_started.set()
+        assert discard_release.wait(WAIT_TIMEOUT)
+        real_discard(fd, tmp_path_value)
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._put_start_write",
+        side_effect=blocking_start,
+    )
+    mocker.patch(
+        "asgi_webdav.provider.file_system._put_discard_tmp",
+        side_effect=blocking_discard,
+    )
+    task = asyncio.create_task(_run_put_start(target, b"partial", False))
+    try:
+        await _wait_until(start_started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        start_release.set()
+        await _wait_until(discard_started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        discard_release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        start_release.set()
+        discard_release.set()
+        await _finish_task_quietly(task)
+
+    assert not list(tmp_path.glob("*.davtmp"))
 
 
 # ---- unit: _do_put body streaming ----
@@ -1358,9 +2730,11 @@ async def test_do_put_disconnect_before_first_chunk(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_do_put_disconnect_mid_stream_discards(tmp_path: Path) -> None:
+async def test_do_put_disconnect_mid_stream_discards(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
     provider = make_fs_provider(tmp_path)
-    target = tmp_path / "t.bin"
+    target = tmp_path / "put.bin"
     target.write_bytes(b"original")
     request = make_put_events_request(
         [
@@ -1371,6 +2745,7 @@ async def test_do_put_disconnect_mid_stream_discards(tmp_path: Path) -> None:
 
     assert await provider._do_put(request) == 400
     assert target.read_bytes() == b"original"
+    assert len(closed) == 1
     assert not list(tmp_path.glob("*.davtmp"))
 
 
@@ -1387,6 +2762,302 @@ async def test_do_put_multi_chunk_roundtrip(tmp_path: Path) -> None:
 
     assert await provider._do_put(request) == 201
     assert (tmp_path / "put.bin").read_bytes() == b"a" * 10 + b"b" * 10
+
+
+@pytest.mark.asyncio
+async def test_do_put_single_chunk_submit_count(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    provider = make_fs_provider(tmp_path)
+    request = make_put_events_request(
+        [{"type": "http.request", "body": b"single", "more_body": False}]
+    )
+    loop = asyncio.get_running_loop()
+    real_run_in_executor = loop.run_in_executor
+    submits = 0
+
+    def counting_run_in_executor(
+        executor: Any, func: Callable[..., Any], *args: Any
+    ) -> asyncio.Future[Any]:
+        nonlocal submits
+        submits += 1
+        return real_run_in_executor(executor, func, *args)
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=counting_run_in_executor)
+
+    assert await provider._do_put(request) == 201
+    assert (tmp_path / "put.bin").read_bytes() == b"single"
+    assert submits == 1
+
+
+@pytest.mark.asyncio
+async def test_do_put_multi_chunk_submit_count(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    provider = make_fs_provider(tmp_path)
+    request = make_put_events_request(
+        [
+            {"type": "http.request", "body": b"a" * 10, "more_body": True},
+            {"type": "http.request", "body": b"", "more_body": True},
+            {"type": "http.request", "body": b"b" * 10, "more_body": False},
+        ]
+    )
+    loop = asyncio.get_running_loop()
+    real_run_in_executor = loop.run_in_executor
+    submits = 0
+
+    def counting_run_in_executor(
+        executor: Any, func: Callable[..., Any], *args: Any
+    ) -> asyncio.Future[Any]:
+        nonlocal submits
+        submits += 1
+        return real_run_in_executor(executor, func, *args)
+
+    mocker.patch.object(loop, "run_in_executor", side_effect=counting_run_in_executor)
+
+    assert await provider._do_put(request) == 201
+    assert (tmp_path / "put.bin").read_bytes() == b"a" * 10 + b"b" * 10
+    assert submits == 2
+
+
+@pytest.mark.asyncio
+async def test_do_put_cancel_during_nonfinal_chunk_waits_and_discards(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    provider = make_fs_provider(tmp_path)
+    target = tmp_path / "put.bin"
+    target.write_bytes(b"original")
+    started = threading.Event()
+    release = threading.Event()
+    real_chunk = _put_stream_chunk
+
+    def blocking_chunk(*args: Any) -> int | None:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return real_chunk(*args)
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._put_stream_chunk",
+        side_effect=blocking_chunk,
+    )
+    request = make_put_events_request(
+        [
+            {"type": "http.request", "body": b"part1-", "more_body": True},
+            {"type": "http.request", "body": b"part2-", "more_body": True},
+            {"type": "http.request", "body": b"part3", "more_body": False},
+        ]
+    )
+    task = asyncio.create_task(provider._do_put(request))
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(task)
+
+    assert len(closed) == 1
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_do_put_cancel_during_final_chunk_commits(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    provider = make_fs_provider(tmp_path)
+    target = tmp_path / "put.bin"
+    started = threading.Event()
+    release = threading.Event()
+    real_chunk = _put_stream_chunk
+
+    def blocking_chunk(*args: Any) -> int | None:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return real_chunk(*args)
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._put_stream_chunk",
+        side_effect=blocking_chunk,
+    )
+    request = make_put_events_request(
+        [
+            {"type": "http.request", "body": b"part1-", "more_body": True},
+            {"type": "http.request", "body": b"part2", "more_body": False},
+        ]
+    )
+    task = asyncio.create_task(provider._do_put(request))
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(task)
+
+    assert len(closed) == 1
+    assert target.read_bytes() == b"part1-part2"
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_do_put_cancel_during_final_chunk_failure_cleans_once(
+    tmp_path: Path, mocker: MockerFixture, closed: list[int]
+) -> None:
+    provider = make_fs_provider(tmp_path)
+    target = tmp_path / "put.bin"
+    target.write_bytes(b"original")
+    started = threading.Event()
+    release = threading.Event()
+    real_chunk = _put_stream_chunk
+    real_write = os.write
+    writes = 0
+
+    def failing_final_write(fd: int, content: bytes) -> int:
+        nonlocal writes
+        writes += 1
+        if writes >= 2:
+            raise OSError(errno.ENOSPC, "no space")
+        return real_write(fd, content)
+
+    def blocking_chunk(*args: Any) -> int | None:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        return real_chunk(*args)
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._put_stream_chunk",
+        side_effect=blocking_chunk,
+    )
+    mocker.patch("os.write", side_effect=failing_final_write)
+    request = make_put_events_request(
+        [
+            {"type": "http.request", "body": b"part1-", "more_body": True},
+            {"type": "http.request", "body": b"part2", "more_body": False},
+        ]
+    )
+    task = asyncio.create_task(provider._do_put(request))
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        assert not closed
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(task)
+
+    assert len(closed) == 1
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_do_put_disconnect_cleanup_receives_first_cancel(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    provider = make_fs_provider(tmp_path)
+    target = tmp_path / "put.bin"
+    target.write_bytes(b"original")
+    real_discard = _put_discard_tmp
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_discard(fd: int, tmp_path_value: Path) -> None:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        real_discard(fd, tmp_path_value)
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._put_discard_tmp",
+        side_effect=blocking_discard,
+    )
+    request = make_put_events_request(
+        [
+            {"type": "http.request", "body": b"part1-", "more_body": True},
+            {"type": "http.disconnect"},
+        ]
+    )
+    task = asyncio.create_task(provider._do_put(request))
+    try:
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        await _finish_task_quietly(task)
+
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob("*.davtmp"))
+
+
+@pytest.mark.asyncio
+async def test_do_put_cancel_during_receive_cleanup_second_cancel(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    provider = make_fs_provider(tmp_path)
+    target = tmp_path / "put.bin"
+    target.write_bytes(b"original")
+    real_discard = _put_discard_tmp
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_discard(fd: int, tmp_path_value: Path) -> None:
+        started.set()
+        assert release.wait(WAIT_TIMEOUT)
+        real_discard(fd, tmp_path_value)
+
+    mocker.patch(
+        "asgi_webdav.provider.file_system._put_discard_tmp",
+        side_effect=blocking_discard,
+    )
+    request = make_put_events_request([])
+    calls = 0
+    park = asyncio.Event()
+
+    async def receive() -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {"type": "http.request", "body": b"part1-", "more_body": True}
+        await park.wait()
+        return {"type": "http.disconnect"}
+
+    request.receive = receive  # type: ignore[assignment]
+    task = asyncio.create_task(provider._do_put(request))
+    try:
+        await _wait_until(lambda: calls >= 2)
+        task.cancel()
+        await _wait_until(started.is_set)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        park.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, WAIT_TIMEOUT)
+    finally:
+        release.set()
+        park.set()
+        await _finish_task_quietly(task)
+
+    assert target.read_bytes() == b"original"
+    assert not list(tmp_path.glob("*.davtmp"))
 
 
 # ---- PROPFIND batch, selection and depth tests ----

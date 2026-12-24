@@ -11,6 +11,9 @@
         - Close uvicorn INFO and below logs, honor logging.enable=false, and add logging.admin_log (default false)
     - perf(logging): trim per-request logging overhead
         - Honor logging.access_log, avoid duplicate admin formatting, and remove eager debug log work
+- WebDAV support:
+    - fix(provider): make PUT cleanup single-owner
+        - Consume close ownership before os.close, track executor claims for submit failures, and route cancellation and disconnect cleanup through _PutUpload
 - Performance:
     - perf(tools): add named compression benchmark suites
         - Add compression, compression-boundary, and compression-threshold suites plus HEAD, 406, and identity control workloads
